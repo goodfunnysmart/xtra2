@@ -3,24 +3,26 @@
 .xtra {
 	--xtra-ink: #1a2330;
 	--xtra-muted: #5d6b7a;
-	--xtra-paper: #f6f3ec;
+	--xtra-paper: #f7f8fa;
 	--xtra-card: #ffffff;
-	--xtra-line: #e4ddd0;
-	--xtra-forest: #1c6b49;
-	--xtra-forest-deep: #0e4a32;
-	--xtra-avail: #eceae6;
-	--xtra-avail-text: #6a6f76;
-	--xtra-pending: #f3e6c8;
-	--xtra-pending-text: #7a5a1e;
-	--xtra-taken: #d9f0e3;
-	--xtra-taken-text: #0e4a32;
-	--xtra-cta: #c45c26;
-	--xtra-cta-hover: #a44b1d;
+	--xtra-line: #e2e6ea;
+	--xtra-primary: #0c2a54;
+	--xtra-accent: #16bac3;
+	--xtra-accent-hover: #1098a0;
+	--xtra-accent-soft: #e6f7f8;
+	--xtra-accent-disabled: #1a7982;
+	--xtra-primary-soft: #e7eef6;
+	--xtra-avail: #efeee9;
+	--xtra-avail-text: #2c3540;
+	--xtra-pending: #f6ebd2;
+	--xtra-pending-text: #8a5a12;
+	--xtra-taken: var(--xtra-accent-soft);
+	--xtra-taken-text: var(--xtra-primary);
 	--xtra-radius: 14px;
-	--xtra-shadow: 0 10px 30px rgba(26, 35, 48, 0.08);
+	--xtra-shadow: 0 10px 30px rgba(12, 42, 84, 0.08);
 	box-sizing: border-box;
 	color: var(--xtra-ink);
-	font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+	font-family: inherit;
 	max-width: 1300px;
 	margin: 0 auto 2.5rem;
 	background: var(--xtra-paper);
@@ -29,10 +31,30 @@
 	padding: 1.5rem;
 }
 
+@supports (color: color-mix(in srgb, #000 50%, #fff)) {
+	.xtra {
+		--xtra-accent-hover: color-mix(in srgb, var(--xtra-accent) 82%, #000000);
+		--xtra-accent-soft: color-mix(in srgb, var(--xtra-accent) 12%, #ffffff);
+		--xtra-accent-disabled: color-mix(in srgb, var(--xtra-accent) 55%, #1f2933);
+		--xtra-primary-soft: color-mix(in srgb, var(--xtra-primary) 10%, #ffffff);
+	}
+}
+
 .xtra *,
 .xtra *::before,
 .xtra *::after {
 	box-sizing: border-box;
+}
+
+.xtra a {
+	font-size: inherit !important;
+	font-family: inherit;
+	color: var(--xtra-primary);
+}
+
+.xtra a:hover,
+.xtra a:focus-visible {
+	color: var(--xtra-accent-hover);
 }
 
 .xtra-banner {
@@ -43,13 +65,13 @@
 
 .xtra-banner p {
 	margin: 0;
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 0.95rem;
 }
 
 .xtra-banner-ok {
-	background: #d9f0e3;
-	color: #0e4a32;
+	background: var(--xtra-accent-soft);
+	color: var(--xtra-primary);
 }
 
 .xtra-thanks p + p,
@@ -60,7 +82,7 @@
 .xtra-thanks-hours {
 	margin: 0.4rem 0 0.2rem 1.1rem;
 	padding: 0;
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 0.95rem;
 }
 
@@ -70,8 +92,8 @@
 }
 
 .xtra-banner-warn {
-	background: #f3e6c8;
-	color: #7a5a1e;
+	background: #f6ebd2;
+	color: #8a5a12;
 }
 
 .xtra-banner-info {
@@ -104,7 +126,7 @@
 }
 
 .xtra-desc-col {
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 1rem;
 	line-height: 1.55;
 	color: var(--xtra-muted);
@@ -118,11 +140,11 @@
 
 .xtra-org {
 	margin: 0 0 0.25rem;
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 0.78rem;
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
-	color: var(--xtra-forest);
+	color: var(--xtra-accent);
 	font-weight: 700;
 }
 
@@ -131,10 +153,12 @@
 	font-size: 2rem;
 	line-height: 1.15;
 	font-weight: 700;
+	color: var(--xtra-primary);
+	font-family: inherit;
 }
 
 .xtra-desc {
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 1rem;
 	line-height: 1.55;
 	color: var(--xtra-muted);
@@ -149,21 +173,21 @@
 }
 
 .xtra-progress-label {
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-weight: 650;
 	margin: 0 0 0.5rem;
 }
 
 .xtra-progress-track {
 	height: 12px;
-	background: #e8e2d6;
+	background: #e4e8ec;
 	border-radius: 999px;
 	overflow: hidden;
 }
 
 .xtra-progress-fill {
 	height: 100%;
-	background: linear-gradient(90deg, var(--xtra-forest), #2f9e6a);
+	background: var(--xtra-accent);
 	border-radius: 999px;
 	min-width: 0;
 	transition: width 0.3s ease;
@@ -184,7 +208,7 @@
 	width: 100%;
 	border-collapse: separate;
 	border-spacing: 8px;
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	background: transparent;
 }
 
@@ -239,20 +263,23 @@
 	cursor: pointer;
 	background: var(--xtra-avail) !important;
 	color: var(--xtra-avail-text) !important;
-	transition: transform 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+	transition: transform 0.12s ease, background 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
 }
 
 .xtra button.xtra-cell-btn:hover,
 .xtra button.xtra-cell-btn:focus-visible {
 	transform: translateY(-1px);
-	box-shadow: 0 6px 16px rgba(14, 74, 50, 0.16);
+	border-color: var(--xtra-accent);
+	background: var(--xtra-primary-soft) !important;
+	box-shadow: 0 6px 16px rgba(12, 42, 84, 0.12);
 	outline: none;
 }
 
 .xtra button.xtra-cell-btn[aria-pressed="true"],
 .xtra .xtra-cell-selected .xtra-cell-btn {
-	background: var(--xtra-forest-deep) !important;
+	background: var(--xtra-primary) !important;
 	color: #fff !important;
+	border-color: var(--xtra-primary);
 }
 
 .xtra-cell-btn[aria-pressed="true"] .xtra-cell-price::before {
@@ -317,7 +344,7 @@
 	list-style: none;
 	margin: 0.8rem 0 0;
 	padding: 0;
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 0.8rem;
 	color: var(--xtra-muted);
 }
@@ -332,7 +359,7 @@
 }
 
 .xtra-swatch-avail { background: var(--xtra-avail); }
-.xtra-swatch-sel { background: var(--xtra-forest-deep); }
+.xtra-swatch-sel { background: var(--xtra-primary); }
 .xtra-swatch-pend { background: var(--xtra-pending); }
 .xtra-swatch-spon { background: var(--xtra-taken); }
 
@@ -347,17 +374,20 @@
 	box-shadow: var(--xtra-shadow);
 	padding: 1.15rem 1.2rem 1.3rem;
 	border: 1px solid var(--xtra-line);
+	font-family: inherit;
 }
 
 .xtra-card h3 {
 	margin: 0 0 0.6rem;
 	font-size: 1.25rem;
+	font-family: inherit;
+	color: var(--xtra-primary);
 }
 
 .xtra-sidebar-prompt,
 .xtra-sidebar-note,
 .xtra-checkout-summary {
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 0.9rem;
 	color: var(--xtra-muted);
 	margin: 0 0 0.8rem;
@@ -367,10 +397,11 @@
 	margin: 0.4rem 0;
 	font-size: 1.6rem;
 	font-weight: 700;
+	font-family: inherit;
 }
 
 .xtra-sidebar-total {
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	display: flex;
 	justify-content: space-between;
 	align-items: baseline;
@@ -391,7 +422,7 @@
 	border: 0;
 	border-radius: 999px;
 	padding: 0.8rem 1rem;
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 1rem;
 	font-weight: 700;
 	cursor: pointer;
@@ -399,7 +430,7 @@
 
 .xtra button.xtra-btn-primary,
 .xtra .xtra-btn-primary {
-	background: var(--xtra-cta) !important;
+	background: var(--xtra-accent) !important;
 	color: #fff !important;
 }
 
@@ -407,15 +438,19 @@
 .xtra button.xtra-btn-primary:focus-visible,
 .xtra .xtra-btn-primary:hover,
 .xtra .xtra-btn-primary:focus-visible {
-	background: var(--xtra-cta-hover) !important;
+	background: var(--xtra-accent-hover) !important;
 	outline: none;
 }
 
 .xtra button.xtra-btn[disabled],
 .xtra button.xtra-btn-primary:disabled,
 .xtra .xtra-btn[disabled],
-.xtra .xtra-btn-primary:disabled {
-	opacity: 0.45 !important;
+.xtra .xtra-btn-primary:disabled,
+.xtra button.xtra-btn-primary:disabled:hover,
+.xtra .xtra-btn-primary:disabled:hover {
+	background: var(--xtra-accent-disabled) !important;
+	color: #fff !important;
+	opacity: 1 !important;
 	cursor: not-allowed;
 }
 
@@ -425,15 +460,15 @@
 	border: 0 !important;
 	padding: 0 !important;
 	margin: 0 0 0.8rem !important;
-	color: var(--xtra-forest) !important;
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif !important;
+	color: var(--xtra-primary) !important;
+	font-family: inherit !important;
 	font-size: 0.85rem !important;
 	cursor: pointer;
 }
 
 .xtra-form label {
 	display: block;
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 0.82rem;
 	font-weight: 650;
 	margin-bottom: 0.25rem;
@@ -446,21 +481,23 @@
 .xtra-form input[type="text"],
 .xtra-form input[type="email"],
 .xtra-form input[type="tel"],
+.xtra-form select,
 .xtra-form textarea {
 	width: 100%;
 	border: 1px solid var(--xtra-line);
 	border-radius: 10px;
 	padding: 0.55rem 0.7rem;
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 1rem;
 	background: #fff;
 	color: var(--xtra-ink);
 }
 
 .xtra-form input:focus,
+.xtra-form select:focus,
 .xtra-form textarea:focus {
-	outline: 2px solid var(--xtra-forest);
-	border-color: var(--xtra-forest);
+	outline: 2px solid var(--xtra-accent);
+	border-color: var(--xtra-accent);
 }
 
 .xtra-fields-2 {
@@ -469,21 +506,27 @@
 	gap: 0.6rem;
 }
 
+.xtra-terms,
+.xtra-privacy {
+	font-family: inherit;
+	font-size: inherit;
+}
+
 .xtra-terms label {
 	font-weight: 400;
-	display: flex;
-	gap: 0.45rem;
-	align-items: flex-start;
+	font-size: inherit;
+	display: block;
 	line-height: 1.4;
 }
 
 .xtra-terms input {
-	margin-top: 0.2rem;
+	margin: 0.15rem 0.45rem 0 0;
+	vertical-align: top;
 }
 
 .xtra-form-error {
 	color: #9b2c2c;
-	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-family: inherit;
 	font-size: 0.88rem;
 	margin-top: 0.7rem;
 }

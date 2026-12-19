@@ -1,5 +1,51 @@
 (function () {
 	'use strict';
+	function expandHex(value) {
+		var v = String(value || '').trim();
+		if (!v) {
+			return '';
+		}
+		if (v.charAt(0) !== '#') {
+			v = '#' + v;
+		}
+		if (/^#[0-9a-fA-F]{3}$/.test(v)) {
+			v = '#' + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2) + v.charAt(3) + v.charAt(3);
+		}
+		if (/^#[0-9a-fA-F]{6}$/.test(v)) {
+			return v.toLowerCase();
+		}
+		return '';
+	}
+
+	document.querySelectorAll('.xtra-colour-field').forEach(function (wrap) {
+		var picker = wrap.querySelector('.xtra-colour-picker');
+		var hex = wrap.querySelector('.xtra-colour-hex');
+		if (!picker || !hex) {
+			return;
+		}
+		picker.addEventListener('input', function () {
+			hex.value = picker.value;
+		});
+		hex.addEventListener('input', function () {
+			var next = expandHex(hex.value);
+			if (next) {
+				picker.value = next;
+			}
+		});
+		hex.addEventListener('blur', function () {
+			var next = expandHex(hex.value);
+			if (next) {
+				hex.value = next;
+				picker.value = next;
+			} else {
+				hex.value = picker.value;
+			}
+		});
+	});
+})();
+
+(function () {
+	'use strict';
 	// Donation summaries: select-all checkbox.
 	var all = document.getElementById('xtra-summaries-select-all');
 	if (!all) {

@@ -245,7 +245,7 @@ class Xtra_Public {
 			$privacy_attr = (string) get_privacy_policy_url();
 		}
 		echo ' data-privacy-url="' . esc_url( $privacy_attr ) . '"';
-		echo ' style="background:transparent; border:0; padding:0; box-shadow:none; max-width:none;"';
+		echo ' style="' . esc_attr( Xtra_Plugin::brand_css_variables() . 'background:transparent;border:0;padding:0;box-shadow:none;max-width:none;' ) . '"';
 		echo '>';
 
 		self::render_return_banner( $return_state );
@@ -485,6 +485,7 @@ class Xtra_Public {
 			$privacy_attr = (string) get_privacy_policy_url();
 		}
 		echo ' data-privacy-url="' . esc_url( $privacy_attr ) . '"';
+		echo ' style="' . esc_attr( Xtra_Plugin::brand_css_variables() ) . '"';
 		echo '>';
 
 		self::render_return_banner( $return_state );

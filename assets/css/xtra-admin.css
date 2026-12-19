@@ -26,3 +26,24 @@
 .xtra-settings code {
 	user-select: all;
 }
+
+.xtra-colour-field {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.xtra-colour-picker {
+	width: 42px;
+	height: 32px;
+	padding: 0;
+	border: 1px solid #8c8f94;
+	border-radius: 4px;
+	background: #fff;
+	cursor: pointer;
+}
+
+.xtra-colour-hex {
+	max-width: 8.5rem;
+	font-family: Consolas, Monaco, monospace;
+}

@@ -2,7 +2,7 @@
 
 WordPress plugin. Donors sponsor specific weekly hours of a staff position on a monthly Stripe subscription. The public grid never shows who paid — only that the hour is taken. Names stay in the admin sponsors list.
 
-Version 0.1.18. Text domain `xtra`. No DGR language. No Composer. Stripe is called with `wp_remote_post` against the Stripe REST API.
+Version 0.1.19. Text domain `xtra`. No DGR language. No Composer. Stripe is called with `wp_remote_post` against the Stripe REST API.
 
 Live site: https://xtra.cubedigital.com.au
 
@@ -52,6 +52,8 @@ In the Stripe Dashboard, send these webhook events:
 
 Paste the webhook signing secret (`whsec_…`) on the settings screen.
 
+**Xtra → Settings → Brand colours** sets Primary (default `#0c2a54`) and Accent (default `#16bac3`) for the public hour picker and checkout. Pick a colour or paste a hex code. Blank or invalid values fall back to those defaults.
+
 **Xtra → Settings → Donation receipts** covers organisation logo, name, ABN, address, and free-form receipt text (DGR / tax wording) shown on every tax receipt email.
 
 ## How money works
@@ -60,7 +62,8 @@ Paste the webhook signing secret (`whsec_…`) on the settings screen.
 - Charge = hourly monthly rate × number of cells. **Never × 4.33.**
 - Demo rate is $45/month per weekly hour. Two hours = $90/month.
 - Continue locks selected cells as **Pending** for 15 minutes (configurable), then Stripe Checkout (`mode=subscription`). The public `/lock` endpoint rate-limits by IP, caps hours per request, and only accepts shown, unpaid cells. **Back to the grid** releases the hold immediately.
-- Public cells: Available (light neutral), Selected (dark green), Pending (reserved), Sponsored (forest green, “Sponsored”). No names, initials, or badges on the public grid.
+- Public cells: Available (light neutral), Selected (primary navy), Pending (reserved amber), Sponsored (soft accent tint, “Sponsored”). No names, initials, or badges on the public grid.
+- **Brand colours** — **Xtra → Settings** has optional **Primary colour** (default `#0c2a54`) and **Accent colour** (default `#16bac3`). Blank or invalid values fall back to those defaults. The public picker reads them as CSS custom properties on `.xtra`.
 
 ## Admin Features & Schedule Matrix
 
@@ -94,6 +97,7 @@ Hour-start emails need WP-Cron (or a real system cron hitting `wp-cron.php`) rou
 
 ## Changelog
 
+- **0.1.19** — Brand colours. Settings adds Primary (`#0c2a54`) and Accent (`#16bac3`) with a colour picker and hex field. The public hour picker and checkout use those colours via CSS custom properties: selected cells in primary, progress and Continue/Pay in accent, sponsored cells in a soft accent tint. Summary card, labels, buttons, and grid inherit the theme sans-serif. Inline Privacy Policy and Terms links keep body font size.
 - **0.1.18** — Concept-test hardening. Late `checkout.session.completed` can no longer revive an expired or cleared hold over an active sponsor; conflict refunds resolve PaymentIntents on classic and newer Stripe invoices. Public `/lock` is rate-limited, capped, and limited to shown unpaid cells; **Back to the grid** releases the hold. `invoice.paid` can arrive before the subscription ID is stored (retry + metadata lookup) and Payments has **Sync from Stripe**. Failed renewals email the sponsor, reset the fail counter after a successful payment, and cancel the subscription when hours are released. Handles `customer.subscription.updated` and `checkout.session.expired`. Thank-you state requires a confirmed payment. Checkout address is optional; newsletter opt-in defaults off. Progress bar uses the weekly hour target. Funnel events: `xtra_grid_view`, `xtra_hours_selected`, `xtra_checkout_started`, `xtra_checkout_completed`.
 - **0.1.17** — New Settings field **Customer portal login link** (Stripe Dashboard → Settings → Billing → Customer portal → Activate login link; test and live links differ). Every sponsor email (confirmation, tax receipt, donation summary, hour-start, cancel scheduled, hours released) now carries a non-expiring **Manage your sponsorship** link ("Enter your email at the link to update your card or cancel."). New helper `Xtra_Stripe::manage_url()` returns the setting, falling back to a short-lived Billing Portal session (5s timeout, non-blocking) when blank.
 - **0.1.16** — Export CSV on Sponsors and Payments (FY filter). New **Donation summaries** submenu: per-FY donor table, preview, send (HTML in receipt branding, plain-text alternative, 40 per click), summaries CSV, send log table `{prefix}xtra_summary_log`. Payments table gains `status` (default `paid`) and `currency` (default `aud`) columns. HTML emails now carry a plain-text alternative part. DB version follows the plugin version (dbDelta on upgrade).

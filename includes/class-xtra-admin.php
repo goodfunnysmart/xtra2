@@ -153,6 +153,12 @@ class Xtra_Admin {
 		if ( isset( $input['privacy_url'] ) ) {
 			$out['privacy_url'] = esc_url_raw( (string) $input['privacy_url'] );
 		}
+		if ( isset( $input['primary_colour'] ) ) {
+			$out['primary_colour'] = Xtra_Plugin::sanitize_hex_colour( (string) $input['primary_colour'], Xtra_Plugin::DEFAULT_PRIMARY_COLOUR );
+		}
+		if ( isset( $input['accent_colour'] ) ) {
+			$out['accent_colour'] = Xtra_Plugin::sanitize_hex_colour( (string) $input['accent_colour'], Xtra_Plugin::DEFAULT_ACCENT_COLOUR );
+		}
 
 		if ( isset( $input['receipt_logo_id'] ) ) {
 			$out['receipt_logo_id'] = absint( $input['receipt_logo_id'] );
@@ -329,6 +335,48 @@ class Xtra_Admin {
 			esc_attr( (string) $opts['privacy_url'] )
 		);
 		echo '<p class="description">' . esc_html__( 'Shown as a link on checkout near the terms checkbox (not a separate required tick). If left blank, the WordPress Privacy Policy page is used when one is assigned.', 'xtra' ) . '</p>';
+		echo '</td></tr>';
+		echo '</table>';
+
+		$primary = Xtra_Plugin::sanitize_hex_colour( $opts['primary_colour'] ?? '', Xtra_Plugin::DEFAULT_PRIMARY_COLOUR );
+		$accent  = Xtra_Plugin::sanitize_hex_colour( $opts['accent_colour'] ?? '', Xtra_Plugin::DEFAULT_ACCENT_COLOUR );
+
+		echo '<h2>' . esc_html__( 'Brand colours', 'xtra' ) . '</h2>';
+		echo '<p class="description">' . esc_html__( 'Used on the public hour picker and checkout. Leave a field blank to keep the default. Pick a colour or paste a hex code such as #0c2a54.', 'xtra' ) . '</p>';
+		echo '<table class="form-table" role="presentation">';
+
+		echo '<tr><th><label for="xtra_primary_colour">' . esc_html__( 'Primary colour', 'xtra' ) . '</label></th><td>';
+		echo '<div class="xtra-colour-field">';
+		printf(
+			'<input type="color" class="xtra-colour-picker" id="xtra_primary_colour_picker" value="%s" aria-label="%s" />',
+			esc_attr( $primary ),
+			esc_attr__( 'Primary colour picker', 'xtra' )
+		);
+		printf(
+			'<input type="text" class="regular-text xtra-colour-hex" id="xtra_primary_colour" name="%s[primary_colour]" value="%s" maxlength="7" spellcheck="false" autocomplete="off" placeholder="%s" />',
+			esc_attr( Xtra_Plugin::OPTION_KEY ),
+			esc_attr( $primary ),
+			esc_attr( Xtra_Plugin::DEFAULT_PRIMARY_COLOUR )
+		);
+		echo '</div>';
+		echo '<p class="description">' . esc_html__( 'Default #0c2a54 (navy). Used for selected hours and related text.', 'xtra' ) . '</p>';
+		echo '</td></tr>';
+
+		echo '<tr><th><label for="xtra_accent_colour">' . esc_html__( 'Accent colour', 'xtra' ) . '</label></th><td>';
+		echo '<div class="xtra-colour-field">';
+		printf(
+			'<input type="color" class="xtra-colour-picker" id="xtra_accent_colour_picker" value="%s" aria-label="%s" />',
+			esc_attr( $accent ),
+			esc_attr__( 'Accent colour picker', 'xtra' )
+		);
+		printf(
+			'<input type="text" class="regular-text xtra-colour-hex" id="xtra_accent_colour" name="%s[accent_colour]" value="%s" maxlength="7" spellcheck="false" autocomplete="off" placeholder="%s" />',
+			esc_attr( Xtra_Plugin::OPTION_KEY ),
+			esc_attr( $accent ),
+			esc_attr( Xtra_Plugin::DEFAULT_ACCENT_COLOUR )
+		);
+		echo '</div>';
+		echo '<p class="description">' . esc_html__( 'Default #16bac3 (teal). Used for the progress bar, Continue / Pay buttons, and sponsored-hour tint.', 'xtra' ) . '</p>';
 		echo '</td></tr>';
 		echo '</table>';
 

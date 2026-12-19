@@ -202,6 +202,10 @@ class Xtra_Db {
 	/**
 	 * Expire pending rows whose window has passed.
 	 *
+	 * Status stays `pending` so a late payment can still be recognised; `ended_at`
+	 * is what releases the cell. Checkout completion must treat ended pending
+	 * rows as expired holds and never revive them over a newer sponsor.
+	 *
 	 * @param int $position_id Optional position filter. 0 = all.
 	 */
 	public static function expire_pending( int $position_id = 0 ): void {
@@ -237,6 +241,70 @@ class Xtra_Db {
 				$now,
 				'pending',
 				$now
+			)
+		);
+	}
+
+	/**
+	 * End live pending rows by ID (visitor released the hold, or checkout expired).
+	 *
+	 * @param array<int, int> $ids Row IDs.
+	 * @return int Number of rows ended.
+	 */
+	public static function release_pending_ids( array $ids ): int {
+		global $wpdb;
+		$ids = array_values( array_filter( array_map( 'intval', $ids ) ) );
+		if ( empty( $ids ) ) {
+			return 0;
+		}
+		$table = self::table();
+		$now   = Xtra_Plugin::now_mysql();
+		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		$args  = array_merge( array( $now ), $ids );
+		$sql   = "UPDATE {$table} SET ended_at = %s
+			WHERE id IN ({$in})
+				AND status = 'pending'
+				AND ended_at IS NULL";
+		$result = $wpdb->query( $wpdb->prepare( $sql, $args ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		return is_int( $result ) ? $result : 0;
+	}
+
+	/**
+	 * End live pending rows for a Checkout Session.
+	 */
+	public static function release_pending_session( string $session_id ): int {
+		if ( $session_id === '' ) {
+			return 0;
+		}
+		$ids = array();
+		foreach ( self::get_rows_by_stripe_session( $session_id ) as $row ) {
+			if ( $row->status === 'pending' && empty( $row->ended_at ) ) {
+				$ids[] = (int) $row->id;
+			}
+		}
+		return self::release_pending_ids( $ids );
+	}
+
+	/**
+	 * Count live pending cells currently held (optionally for one position).
+	 */
+	public static function pending_live_count( int $position_id = 0 ): int {
+		global $wpdb;
+		$table = self::table();
+		if ( $position_id > 0 ) {
+			return (int) $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT COUNT(*) FROM {$table}
+					WHERE position_id = %d AND status = %s AND ended_at IS NULL",
+					$position_id,
+					'pending'
+				)
+			);
+		}
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM {$table} WHERE status = %s AND ended_at IS NULL",
+				'pending'
 			)
 		);
 	}
@@ -413,7 +481,7 @@ class Xtra_Db {
 					'donor_email'       => '',
 					'donor_phone'       => null,
 					'message'           => null,
-					'opt_in_news'       => 1,
+					'opt_in_news'       => 0,
 					'opt_in_hour_start' => 0,
 					'amount_cents'      => $amount_cents,
 					'pending_until'     => $until,

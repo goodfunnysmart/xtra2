@@ -77,11 +77,7 @@ class Xtra_Public {
 		wp_enqueue_style( 'xtra-public' );
 		wp_enqueue_script( 'xtra-public' );
 
-		// After Stripe Checkout, confirm payment here so the grid updates even if the webhook is delayed or unreachable (e.g. local dev).
-		if ( isset( $_GET['xtra_success'], $_GET['session_id'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			$stripe_session = sanitize_text_field( wp_unslash( (string) $_GET['session_id'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			Xtra_Stripe::confirm_checkout_session( $stripe_session );
-		}
+		$return_state = self::handle_checkout_return( $position_id );
 
 		$meta      = Xtra_Cpt::get_meta( $position_id );
 		$schedule  = $meta['schedule'];
@@ -91,23 +87,10 @@ class Xtra_Public {
 		
 		$live      = Xtra_Db::live_cell_map( $position_id );
 		
-		// Calculate total shown slots as denominator, and total sponsored/paid slots as numerator
-		$total_shown = 0;
-		$sponsored   = 0;
-		foreach ( $hours as $hour ) {
-			foreach ( $days as $dow ) {
-				if ( Xtra_Cpt::is_shown( $schedule, $dow, $hour ) ) {
-					++$total_shown;
-					$key = $dow . '-' . $hour;
-					$row = $live[ $key ] ?? null;
-					if ( Xtra_Cpt::is_paid( $schedule, $dow, $hour ) || ( $row && in_array( $row->status, array( 'sponsored', 'cancelling' ), true ) ) ) {
-						++$sponsored;
-					}
-				}
-			}
-		}
-		$target = $total_shown > 0 ? $total_shown : 1;
-		$pct    = min( 100, (int) round( ( $sponsored / $target ) * 100 ) );
+		$progress  = self::progress_counts( $schedule, $hours, $days, $live, $meta );
+		$sponsored = $progress['sponsored'];
+		$target    = $progress['target'];
+		$pct       = $progress['pct'];
 
 		$opts     = Xtra_Plugin::options();
 		$configured = Xtra_Plugin::stripe_configured();
@@ -127,6 +110,8 @@ class Xtra_Public {
 					? (string) $opts['privacy_url']
 					: (string) get_privacy_policy_url(),
 				'returnUrl'    => esc_url_raw( get_permalink() ? get_permalink() : home_url( '/' ) ),
+				'dayNames'     => Xtra_Plugin::day_names(),
+				'completed'    => $return_state['kind'] === 'confirmed' ? $return_state['analytics'] : null,
 				'i18n'         => array(
 					'continue'     => __( 'Continue', 'xtra' ),
 					'pay'          => __( 'Pay', 'xtra' ),
@@ -137,13 +122,16 @@ class Xtra_Public {
 					'notConfigured'=> __( 'Payments are not configured yet. You can view and select hours, but checkout is unavailable.', 'xtra' ),
 					'error'        => __( 'Something went wrong. Please try again.', 'xtra' ),
 					'back'         => __( 'Back to the grid', 'xtra' ),
+					'impactEmpty'  => __( 'Each hour you choose funds that same weekly hour, billed once a month.', 'xtra' ),
+					'impactOne'    => __( '%s funds that hour every week, billed monthly at %s.', 'xtra' ),
+					'impactMany'   => __( 'These hours are funded every week: %s. Monthly total %s.', 'xtra' ),
 				),
 			)
 		);
 
 		ob_start();
 		$schedule = $meta['schedule'];
-		self::render( $post, $meta, $days, $hours, $live, $sponsored, $target, $pct, $rate, $configured, $opts, $schedule );
+		self::render( $post, $meta, $days, $hours, $live, $sponsored, $target, $pct, $rate, $configured, $opts, $schedule, $return_state );
 		return (string) ob_get_clean();
 	}
 
@@ -179,11 +167,7 @@ class Xtra_Public {
 		wp_enqueue_style( 'xtra-public' );
 		wp_enqueue_script( 'xtra-public' );
 
-		// After Stripe Checkout, confirm payment here so the grid updates even if the webhook is delayed or unreachable (e.g. local dev).
-		if ( isset( $_GET['xtra_success'], $_GET['session_id'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			$stripe_session = sanitize_text_field( wp_unslash( (string) $_GET['session_id'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			Xtra_Stripe::confirm_checkout_session( $stripe_session );
-		}
+		$return_state = self::handle_checkout_return( $position_id );
 
 		$meta      = Xtra_Cpt::get_meta( $position_id );
 		$schedule  = $meta['schedule'];
@@ -193,23 +177,10 @@ class Xtra_Public {
 		
 		$live      = Xtra_Db::live_cell_map( $position_id );
 		
-		// Calculate total shown slots as denominator, and total sponsored/paid slots as numerator
-		$total_shown = 0;
-		$sponsored   = 0;
-		foreach ( $hours as $hour ) {
-			foreach ( $days as $dow ) {
-				if ( Xtra_Cpt::is_shown( $schedule, $dow, $hour ) ) {
-					++$total_shown;
-					$key = $dow . '-' . $hour;
-					$row = $live[ $key ] ?? null;
-					if ( Xtra_Cpt::is_paid( $schedule, $dow, $hour ) || ( $row && in_array( $row->status, array( 'sponsored', 'cancelling' ), true ) ) ) {
-						++$sponsored;
-					}
-				}
-			}
-		}
-		$target = $total_shown > 0 ? $total_shown : 1;
-		$pct    = min( 100, (int) round( ( $sponsored / $target ) * 100 ) );
+		$progress  = self::progress_counts( $schedule, $hours, $days, $live, $meta );
+		$sponsored = $progress['sponsored'];
+		$target    = $progress['target'];
+		$pct       = $progress['pct'];
 
 		$opts     = Xtra_Plugin::options();
 		$configured = Xtra_Plugin::stripe_configured();
@@ -229,6 +200,8 @@ class Xtra_Public {
 					? (string) $opts['privacy_url']
 					: (string) get_privacy_policy_url(),
 				'returnUrl'    => esc_url_raw( get_permalink() ? get_permalink() : home_url( '/' ) ),
+				'dayNames'     => Xtra_Plugin::day_names(),
+				'completed'    => $return_state['kind'] === 'confirmed' ? $return_state['analytics'] : null,
 				'i18n'         => array(
 					'continue'     => __( 'Continue', 'xtra' ),
 					'pay'          => __( 'Pay', 'xtra' ),
@@ -239,23 +212,24 @@ class Xtra_Public {
 					'notConfigured'=> __( 'Payments are not configured yet. You can view and select hours, but checkout is unavailable.', 'xtra' ),
 					'error'        => __( 'Something went wrong. Please try again.', 'xtra' ),
 					'back'         => __( 'Back to the grid', 'xtra' ),
+					'impactEmpty'  => __( 'Each hour you choose funds that same weekly hour, billed once a month.', 'xtra' ),
+					'impactOne'    => __( '%s funds that hour every week, billed monthly at %s.', 'xtra' ),
+					'impactMany'   => __( 'These hours are funded every week: %s. Monthly total %s.', 'xtra' ),
 				),
 			)
 		);
 
 		ob_start();
 		$schedule = $meta['schedule'];
-		self::render_timeslot_grid( $post, $meta, $days, $hours, $live, $sponsored, $target, $pct, $rate, $configured, $opts, $schedule );
+		self::render_timeslot_grid( $post, $meta, $days, $hours, $live, $sponsored, $target, $pct, $rate, $configured, $opts, $schedule, $return_state );
 		return (string) ob_get_clean();
 	}
 
 	/**
 	 * Markup for timeslot grid only (no title/description/image/video container).
 	 */
-	private static function render_timeslot_grid( WP_Post $post, array $meta, array $days, array $hours, array $live, int $sponsored, int $target, int $pct, int $rate, bool $configured, array $opts, array $schedule ): void {
+	private static function render_timeslot_grid( WP_Post $post, array $meta, array $days, array $hours, array $live, int $sponsored, int $target, int $pct, int $rate, bool $configured, array $opts, array $schedule, array $return_state ): void {
 		$day_labels = Xtra_Plugin::day_labels();
-		$success   = isset( $_GET['xtra_success'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$cancelled = isset( $_GET['xtra_cancelled'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 
 		$permalink = get_permalink();
 		echo '<div class="xtra xtra-timeslot-only"';
@@ -274,16 +248,7 @@ class Xtra_Public {
 		echo ' style="background:transparent; border:0; padding:0; box-shadow:none; max-width:none;"';
 		echo '>';
 
-		if ( $success ) {
-			echo '<div class="xtra-banner xtra-banner-ok" role="status">';
-			echo '<p><strong>' . esc_html__( 'Thank you.', 'xtra' ) . '</strong> ';
-			echo esc_html__( 'Thank you for sponsoring. Your hours are shown as sponsored on the grid below. You will receive a confirmation email shortly.', 'xtra' );
-			echo '</p></div>';
-		} elseif ( $cancelled ) {
-			echo '<div class="xtra-banner xtra-banner-info" role="status">';
-			echo '<p>' . esc_html__( 'Checkout was cancelled. Your reserved hours will be released shortly if you do not complete payment.', 'xtra' ) . '</p>';
-			echo '</div>';
-		}
+		self::render_return_banner( $return_state );
 
 		if ( ! $configured ) {
 			echo '<div class="xtra-banner xtra-banner-warn" role="status">';
@@ -383,7 +348,7 @@ class Xtra_Public {
 		echo '<p class="xtra-sidebar-prompt">' . esc_html__( 'Select hours on the grid to sponsor them every week.', 'xtra' ) . '</p>';
 		echo '<p class="xtra-sidebar-count"><span data-count>0</span> <span data-count-label>' . esc_html__( 'hours', 'xtra' ) . '</span></p>';
 		echo '<p class="xtra-sidebar-total">' . esc_html__( 'Monthly total', 'xtra' ) . ' <strong data-total>' . esc_html( Xtra_Plugin::format_aud( 0 ) ) . '</strong></p>';
-		echo '<p class="xtra-sidebar-note">' . esc_html__( 'Each hour is billed monthly, not multiplied by weeks in a month.', 'xtra' ) . '</p>';
+		echo '<p class="xtra-sidebar-note" data-impact-note>' . esc_html__( 'Each hour you choose funds that same weekly hour, billed once a month.', 'xtra' ) . '</p>';
 		echo '<button type="button" class="xtra-btn xtra-btn-primary" data-action="continue"' . disabled( $configured, false, false ) . '>';
 		echo esc_html__( 'Continue', 'xtra' );
 		echo '</button>';
@@ -403,14 +368,14 @@ class Xtra_Public {
 		echo '</div>';
 		echo '<p><label for="xtra_email">' . esc_html__( 'Email', 'xtra' ) . '</label>';
 		echo '<input type="email" id="xtra_email" name="email" required autocomplete="email" /></p>';
-		echo '<fieldset class="xtra-address"><legend>' . esc_html__( 'Postal address (for donation receipts)', 'xtra' ) . '</legend>';
+		echo '<fieldset class="xtra-address"><legend>' . esc_html__( 'Postal address (optional, for donation receipts)', 'xtra' ) . '</legend>';
 		echo '<p><label for="xtra_address">' . esc_html__( 'Street address', 'xtra' ) . '</label>';
-		echo '<input type="text" id="xtra_address" name="address" required autocomplete="street-address" /></p>';
+		echo '<input type="text" id="xtra_address" name="address" autocomplete="street-address" /></p>';
 		echo '<div class="xtra-fields-2">';
 		echo '<p><label for="xtra_suburb">' . esc_html__( 'Suburb', 'xtra' ) . '</label>';
-		echo '<input type="text" id="xtra_suburb" name="suburb" required autocomplete="address-level2" /></p>';
+		echo '<input type="text" id="xtra_suburb" name="suburb" autocomplete="address-level2" /></p>';
 		echo '<p><label for="xtra_state">' . esc_html__( 'State', 'xtra' ) . '</label>';
-		echo '<select id="xtra_state" name="state" required autocomplete="address-level1">';
+		echo '<select id="xtra_state" name="state" autocomplete="address-level1">';
 		echo '<option value="">' . esc_html__( 'Select…', 'xtra' ) . '</option>';
 		foreach ( array( 'ACT', 'NSW', 'NT', 'QLD', 'SA', 'TAS', 'VIC', 'WA' ) as $st ) {
 			printf( '<option value="%s">%s</option>', esc_attr( $st ), esc_html( $st ) );
@@ -418,14 +383,14 @@ class Xtra_Public {
 		echo '</select></p>';
 		echo '</div>';
 		echo '<p><label for="xtra_postcode">' . esc_html__( 'Postcode', 'xtra' ) . '</label>';
-		echo '<input type="text" id="xtra_postcode" name="postcode" required autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" /></p>';
+		echo '<input type="text" id="xtra_postcode" name="postcode" autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" /></p>';
 		echo '</fieldset>';
 		echo '<p><label for="xtra_phone">' . esc_html__( 'Phone (optional)', 'xtra' ) . '</label>';
 		echo '<input type="tel" id="xtra_phone" name="phone" autocomplete="tel" /></p>';
 		echo '<p><label for="xtra_message">' . esc_html__( 'Private message to the organisation (optional)', 'xtra' ) . '</label>';
 		echo '<textarea id="xtra_message" name="message" rows="3"></textarea></p>';
 		echo '<p class="xtra-prefs"><label>';
-		echo '<input type="checkbox" name="opt_in_news" value="1" checked /> ';
+		echo '<input type="checkbox" name="opt_in_news" value="1" /> ';
 		echo esc_html__( 'Email me updates about this position (newsletter).', 'xtra' );
 		echo '</label></p>';
 		echo '<p class="xtra-prefs"><label>';
@@ -501,13 +466,10 @@ class Xtra_Public {
 	 * @param array<string, mixed> $opts       Options.
 	 * @param array<string, mixed> $schedule   Schedule.
 	 */
-	private static function render( WP_Post $post, array $meta, array $days, array $hours, array $live, int $sponsored, int $target, int $pct, int $rate, bool $configured, array $opts, array $schedule ): void {
+	private static function render( WP_Post $post, array $meta, array $days, array $hours, array $live, int $sponsored, int $target, int $pct, int $rate, bool $configured, array $opts, array $schedule, array $return_state ): void {
 		$day_labels = Xtra_Plugin::day_labels();
 		$org        = (string) $meta['org_name'];
 		$thumb      = get_the_post_thumbnail( $post, 'large', array( 'class' => 'xtra-photo' ) );
-
-		$success   = isset( $_GET['xtra_success'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$cancelled = isset( $_GET['xtra_cancelled'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 
 		$permalink = get_permalink();
 		echo '<div class="xtra"';
@@ -525,16 +487,7 @@ class Xtra_Public {
 		echo ' data-privacy-url="' . esc_url( $privacy_attr ) . '"';
 		echo '>';
 
-		if ( $success ) {
-			echo '<div class="xtra-banner xtra-banner-ok" role="status">';
-			echo '<p><strong>' . esc_html__( 'Thank you.', 'xtra' ) . '</strong> ';
-			echo esc_html__( 'Thank you for sponsoring. Your hours are shown as sponsored on the grid below. You will receive a confirmation email shortly.', 'xtra' );
-			echo '</p></div>';
-		} elseif ( $cancelled ) {
-			echo '<div class="xtra-banner xtra-banner-info" role="status">';
-			echo '<p>' . esc_html__( 'Checkout was cancelled. Your reserved hours will be released shortly if you do not complete payment.', 'xtra' ) . '</p>';
-			echo '</div>';
-		}
+		self::render_return_banner( $return_state );
 
 		if ( ! $configured ) {
 			echo '<div class="xtra-banner xtra-banner-warn" role="status">';
@@ -661,7 +614,7 @@ class Xtra_Public {
 		echo '<p class="xtra-sidebar-prompt">' . esc_html__( 'Select hours on the grid to sponsor them every week.', 'xtra' ) . '</p>';
 		echo '<p class="xtra-sidebar-count"><span data-count>0</span> <span data-count-label>' . esc_html__( 'hours', 'xtra' ) . '</span></p>';
 		echo '<p class="xtra-sidebar-total">' . esc_html__( 'Monthly total', 'xtra' ) . ' <strong data-total>' . esc_html( Xtra_Plugin::format_aud( 0 ) ) . '</strong></p>';
-		echo '<p class="xtra-sidebar-note">' . esc_html__( 'Each hour is billed monthly, not multiplied by weeks in a month.', 'xtra' ) . '</p>';
+		echo '<p class="xtra-sidebar-note" data-impact-note>' . esc_html__( 'Each hour you choose funds that same weekly hour, billed once a month.', 'xtra' ) . '</p>';
 		echo '<button type="button" class="xtra-btn xtra-btn-primary" data-action="continue"' . disabled( $configured, false, false ) . '>';
 		echo esc_html__( 'Continue', 'xtra' );
 		echo '</button>';
@@ -681,14 +634,14 @@ class Xtra_Public {
 		echo '</div>';
 		echo '<p><label for="xtra_email">' . esc_html__( 'Email', 'xtra' ) . '</label>';
 		echo '<input type="email" id="xtra_email" name="email" required autocomplete="email" /></p>';
-		echo '<fieldset class="xtra-address"><legend>' . esc_html__( 'Postal address (for donation receipts)', 'xtra' ) . '</legend>';
+		echo '<fieldset class="xtra-address"><legend>' . esc_html__( 'Postal address (optional, for donation receipts)', 'xtra' ) . '</legend>';
 		echo '<p><label for="xtra_address">' . esc_html__( 'Street address', 'xtra' ) . '</label>';
-		echo '<input type="text" id="xtra_address" name="address" required autocomplete="street-address" /></p>';
+		echo '<input type="text" id="xtra_address" name="address" autocomplete="street-address" /></p>';
 		echo '<div class="xtra-fields-2">';
 		echo '<p><label for="xtra_suburb">' . esc_html__( 'Suburb', 'xtra' ) . '</label>';
-		echo '<input type="text" id="xtra_suburb" name="suburb" required autocomplete="address-level2" /></p>';
+		echo '<input type="text" id="xtra_suburb" name="suburb" autocomplete="address-level2" /></p>';
 		echo '<p><label for="xtra_state">' . esc_html__( 'State', 'xtra' ) . '</label>';
-		echo '<select id="xtra_state" name="state" required autocomplete="address-level1">';
+		echo '<select id="xtra_state" name="state" autocomplete="address-level1">';
 		echo '<option value="">' . esc_html__( 'Select…', 'xtra' ) . '</option>';
 		foreach ( array( 'ACT', 'NSW', 'NT', 'QLD', 'SA', 'TAS', 'VIC', 'WA' ) as $st ) {
 			printf( '<option value="%s">%s</option>', esc_attr( $st ), esc_html( $st ) );
@@ -696,14 +649,14 @@ class Xtra_Public {
 		echo '</select></p>';
 		echo '</div>';
 		echo '<p><label for="xtra_postcode">' . esc_html__( 'Postcode', 'xtra' ) . '</label>';
-		echo '<input type="text" id="xtra_postcode" name="postcode" required autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" /></p>';
+		echo '<input type="text" id="xtra_postcode" name="postcode" autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" /></p>';
 		echo '</fieldset>';
 		echo '<p><label for="xtra_phone">' . esc_html__( 'Phone (optional)', 'xtra' ) . '</label>';
 		echo '<input type="tel" id="xtra_phone" name="phone" autocomplete="tel" /></p>';
 		echo '<p><label for="xtra_message">' . esc_html__( 'Private message to the organisation (optional)', 'xtra' ) . '</label>';
 		echo '<textarea id="xtra_message" name="message" rows="3"></textarea></p>';
 		echo '<p class="xtra-prefs"><label>';
-		echo '<input type="checkbox" name="opt_in_news" value="1" checked /> ';
+		echo '<input type="checkbox" name="opt_in_news" value="1" /> ';
 		echo esc_html__( 'Email me updates about this position (newsletter).', 'xtra' );
 		echo '</label></p>';
 		echo '<p class="xtra-prefs"><label>';
@@ -800,5 +753,178 @@ class Xtra_Public {
 			esc_html( Xtra_Plugin::hour_label( $hour ) ),
 			esc_html__( 'Sponsored', 'xtra' )
 		);
+	}
+
+	/**
+	 * Confirm a successful return, or release holds after a cancelled checkout.
+	 *
+	 * @return array{kind:string, rows:array<int, object>, amount_cents:int, donor_name:string, manage_url:string, analytics:?array<string, mixed>}
+	 */
+	private static function handle_checkout_return( int $position_id ): array {
+		$empty = array(
+			'kind'         => '',
+			'rows'         => array(),
+			'amount_cents' => 0,
+			'donor_name'   => '',
+			'manage_url'   => '',
+			'analytics'    => null,
+		);
+
+		$session_id = '';
+		if ( isset( $_GET['session_id'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$session_id = sanitize_text_field( wp_unslash( (string) $_GET['session_id'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		}
+
+		if ( isset( $_GET['xtra_cancelled'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( $session_id !== '' ) {
+				$session = Xtra_Plugin::stripe_configured()
+					? Xtra_Stripe::request( 'GET', '/checkout/sessions/' . rawurlencode( $session_id ) )
+					: null;
+				$status = ( is_array( $session ) && isset( $session['status'] ) ) ? (string) $session['status'] : '';
+				if ( $status !== 'complete' ) {
+					Xtra_Db::release_pending_session( $session_id );
+				}
+			}
+			$empty['kind'] = 'cancelled';
+			return $empty;
+		}
+
+		if ( ! isset( $_GET['xtra_success'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			return $empty;
+		}
+
+		$confirmed = false;
+		if ( $session_id !== '' ) {
+			$confirmed = Xtra_Stripe::confirm_checkout_session( $session_id );
+		}
+
+		$rows = array();
+		if ( $session_id !== '' ) {
+			foreach ( Xtra_Db::get_rows_by_stripe_session( $session_id ) as $row ) {
+				if ( (int) $row->position_id !== $position_id ) {
+					continue;
+				}
+				if ( empty( $row->ended_at ) && in_array( $row->status, array( 'sponsored', 'cancelling' ), true ) ) {
+					$rows[] = $row;
+				}
+			}
+		}
+
+		if ( ! $confirmed || empty( $rows ) ) {
+			$empty['kind'] = 'pending';
+			return $empty;
+		}
+
+		$amount = 0;
+		$labels = array();
+		foreach ( $rows as $row ) {
+			$amount  += (int) $row->amount_cents;
+			$labels[] = Xtra_Plugin::cell_label( (int) $row->dow, (int) $row->hour );
+		}
+		$first = $rows[0];
+		$cid   = isset( $first->stripe_customer_id ) ? (string) $first->stripe_customer_id : '';
+
+		return array(
+			'kind'         => 'confirmed',
+			'rows'         => $rows,
+			'amount_cents' => $amount,
+			'donor_name'   => (string) $first->donor_name,
+			'manage_url'   => Xtra_Stripe::manage_url( $cid ),
+			'analytics'    => array(
+				'position_id'  => $position_id,
+				'hours'        => $labels,
+				'hour_count'   => count( $rows ),
+				'amount_cents' => $amount,
+				'session_id'   => $session_id,
+			),
+		);
+	}
+
+	/**
+	 * Sponsored count and progress-bar target.
+	 *
+	 * Uses the position weekly hour target when set; otherwise the count of shown hours.
+	 *
+	 * @param array<string, mixed>  $schedule Schedule.
+	 * @param array<int, int>       $hours    Hours.
+	 * @param array<int, int>       $days     Days.
+	 * @param array<string, object> $live     Live cells.
+	 * @param array<string, mixed>  $meta     Position meta.
+	 * @return array{sponsored:int, target:int, pct:int}
+	 */
+	private static function progress_counts( array $schedule, array $hours, array $days, array $live, array $meta ): array {
+		$total_shown = 0;
+		$sponsored   = 0;
+		foreach ( $hours as $hour ) {
+			foreach ( $days as $dow ) {
+				if ( Xtra_Cpt::is_shown( $schedule, $dow, $hour ) ) {
+					++$total_shown;
+					$key = $dow . '-' . $hour;
+					$row = $live[ $key ] ?? null;
+					if ( Xtra_Cpt::is_paid( $schedule, $dow, $hour ) || ( $row && in_array( $row->status, array( 'sponsored', 'cancelling' ), true ) ) ) {
+						++$sponsored;
+					}
+				}
+			}
+		}
+		$goal   = isset( $meta['weekly_hour_target'] ) ? (int) $meta['weekly_hour_target'] : 0;
+		$target = $goal > 0 ? $goal : ( $total_shown > 0 ? $total_shown : 1 );
+		$pct    = min( 100, (int) round( ( $sponsored / $target ) * 100 ) );
+		return array(
+			'sponsored' => $sponsored,
+			'target'    => $target,
+			'pct'       => $pct,
+		);
+	}
+
+	/**
+	 * Thank-you / pending / cancelled banner after Stripe Checkout.
+	 *
+	 * @param array<string, mixed> $state Return state.
+	 */
+	private static function render_return_banner( array $state ): void {
+		$kind = isset( $state['kind'] ) ? (string) $state['kind'] : '';
+		if ( $kind === 'confirmed' ) {
+			$name = (string) ( $state['donor_name'] ?? '' );
+			echo '<div class="xtra-banner xtra-banner-ok xtra-thanks" role="status">';
+			echo '<p><strong>' . esc_html__( 'Thank you.', 'xtra' ) . '</strong> ';
+			if ( $name !== '' ) {
+				echo esc_html( sprintf( /* translators: %s donor first/full name */ __( '%s, your sponsorship is confirmed.', 'xtra' ), $name ) );
+			} else {
+				echo esc_html__( 'Your sponsorship is confirmed.', 'xtra' );
+			}
+			echo '</p>';
+			echo '<p>' . esc_html__( 'You are funding these hours every week:', 'xtra' ) . '</p>';
+			echo '<ul class="xtra-thanks-hours">';
+			foreach ( (array) ( $state['rows'] ?? array() ) as $row ) {
+				echo '<li>' . esc_html( Xtra_Plugin::cell_label( (int) $row->dow, (int) $row->hour ) ) . '</li>';
+			}
+			echo '</ul>';
+			echo '<p>' . esc_html(
+				sprintf(
+					/* translators: %s monthly amount */
+					__( 'Monthly amount: %s', 'xtra' ),
+					Xtra_Plugin::format_aud( (int) ( $state['amount_cents'] ?? 0 ) )
+				)
+			) . '</p>';
+			echo '<p>' . esc_html__( 'What happens next: a confirmation email is on its way, a tax receipt will follow after the payment is recorded, and you can manage your sponsorship — including updating your card or cancelling — from the link in those emails.', 'xtra' ) . '</p>';
+			$manage = (string) ( $state['manage_url'] ?? '' );
+			if ( $manage !== '' ) {
+				echo '<p><a href="' . esc_url( $manage ) . '">' . esc_html__( 'Manage your sponsorship', 'xtra' ) . '</a></p>';
+			}
+			echo '</div>';
+			return;
+		}
+		if ( $kind === 'pending' ) {
+			echo '<div class="xtra-banner xtra-banner-info" role="status">';
+			echo '<p>' . esc_html__( 'We are confirming your payment. If you completed checkout, your hours will appear as sponsored shortly. Please refresh this page in a moment.', 'xtra' ) . '</p>';
+			echo '</div>';
+			return;
+		}
+		if ( $kind === 'cancelled' ) {
+			echo '<div class="xtra-banner xtra-banner-info" role="status">';
+			echo '<p>' . esc_html__( 'Checkout was cancelled. Your reserved hours have been released so someone else can sponsor them.', 'xtra' ) . '</p>';
+			echo '</div>';
+		}
 	}
 }

@@ -2,7 +2,7 @@
 
 WordPress plugin. Donors sponsor specific weekly hours of a staff position on a monthly Stripe subscription. The public grid never shows who paid — only that the hour is taken. Names stay in the admin sponsors list.
 
-Version 0.1.17. Text domain `xtra`. No DGR language. No Composer. Stripe is called with `wp_remote_post` against the Stripe REST API.
+Version 0.1.18. Text domain `xtra`. No DGR language. No Composer. Stripe is called with `wp_remote_post` against the Stripe REST API.
 
 Live site: https://xtra.cubedigital.com.au
 
@@ -42,10 +42,12 @@ On the live host:
 https://xtra.cubedigital.com.au/wp-json/xtra/v1/webhook
 ```
 
-In the Stripe Dashboard, send these 4 webhook events:
+In the Stripe Dashboard, send these webhook events:
 - `checkout.session.completed` — pending hours become sponsored
-- `invoice.paid` — records invoice payments and receipt numbers
-- `invoice.payment_failed` — keep sponsored for one grace invoice, then release
+- `checkout.session.expired` — abandoned checkouts release their pending holds immediately
+- `invoice.paid` — records invoice payments and receipt numbers (retries if the subscription is not stored yet)
+- `invoice.payment_failed` — emails the sponsor to update their card; keep sponsored for one grace invoice, then release hours and cancel the Stripe subscription
+- `customer.subscription.updated` — Billing Portal cancel-at-period-end is reflected on the sponsor record
 - `customer.subscription.deleted` — releases hours when subscription ends
 
 Paste the webhook signing secret (`whsec_…`) on the settings screen.
@@ -57,7 +59,7 @@ Paste the webhook signing secret (`whsec_…`) on the settings screen.
 - One cell = that hour, every week, billed monthly.
 - Charge = hourly monthly rate × number of cells. **Never × 4.33.**
 - Demo rate is $45/month per weekly hour. Two hours = $90/month.
-- Continue locks selected cells as **Pending** for 15 minutes (configurable), then Stripe Checkout (`mode=subscription`).
+- Continue locks selected cells as **Pending** for 15 minutes (configurable), then Stripe Checkout (`mode=subscription`). The public `/lock` endpoint rate-limits by IP, caps hours per request, and only accepts shown, unpaid cells. **Back to the grid** releases the hold immediately.
 - Public cells: Available (light neutral), Selected (dark green), Pending (reserved), Sponsored (forest green, “Sponsored”). No names, initials, or badges on the public grid.
 
 ## Admin Features & Schedule Matrix
@@ -68,7 +70,7 @@ Paste the webhook signing secret (`whsec_…`) on the settings screen.
   - **Paid**: Ticks whether that hour is covered by an outside funding source (e.g. grant-funded), rendering it as sponsored/taken on the public grid.
 - **CSV exports** — UTF-8 with a BOM so Excel opens them cleanly; `admin-post.php` actions with a nonce and a `manage_options` check. Any cell starting with `=`, `+`, `-` or `@` is prefixed with `'` to block CSV/formula injection. Dates are site-local (Australia/Sydney) `Y-m-d H:i:s`; amounts are dollars with two decimals.
 - **Granular Cell Locking**: Active live sponsorships lock only their specific hour/cell, allowing admins to freely add new hours or days without freezing the entire schedule.
-- **Payments** — Recent invoice payments with receipt numbers and **Resend tax receipt**. **Export CSV** with an optional financial-year filter (All, or FY 2026–27 etc., built from the data). Columns: `payment_id, date, financial_year, sponsor_name, email, position, hours, amount, currency, stripe_invoice_id, receipt_number, status, receipt_sent_at, stripe_customer_id, stripe_subscription_id`.
+- **Payments** — Recent invoice payments with receipt numbers and **Resend tax receipt**. **Sync from Stripe** pulls paid invoices for a financial year and sends any missing tax receipts. **Export CSV** with an optional financial-year filter (All, or FY 2026–27 etc., built from the data). Columns: `payment_id, date, financial_year, sponsor_name, email, position, hours, amount, currency, stripe_invoice_id, receipt_number, status, receipt_sent_at, stripe_customer_id, stripe_subscription_id`.
 - **Donation summaries** (0.1.16) — **Xtra → Donation summaries**. Pick an Australian financial year (defaults to the current FY; lists every FY that has payments). The table groups successful payments by donor email (name, email, number of payments, FY total, last summary sent) with checkboxes and select-all. Buttons: **Send summary to selected** (HTML email in the tax-receipt branding — logo, organisation name, ABN, address, receipt/DGR text — listing each payment's date, position/hours, receipt and Stripe invoice number and amount, plus the FY total, with a plain-text alternative), **Preview** (renders one donor's email in the page without sending; each row also has a Preview link) and **Download summaries CSV** (one row per donor per FY; a "CSV for all years" link covers every FY). Sends run synchronously, at most 40 donors per click, with a sent/failed count notice. Each send attempt is logged in `{prefix}xtra_summary_log` (re-sending is allowed). Only payments with status `paid` or `succeeded` (and amount > 0) are counted; filter `xtra_success_payment_statuses` to change that.
 - **Sponsors** — Super-user list showing donor name, email, hour cell, status, subscription ID, monthly amount, and email prefs (News / Hour emails). **Export CSV** (button beside the page title) downloads every sponsorship row, including ended ones: `id, position_id, position, organisation, day, hour, cell, status, live, sponsor_name, email, phone, address, suburb, state, postcode, message, amount_aud, stripe_customer_id, stripe_subscription_id, stripe_session_id, opt_in_news, opt_in_hour_start, pending_until, created_at, cancel_at, ended_at`. Includes **Resend confirmation**, **Cancel month-end**, **Cancel NOW** (live Stripe subscriptions), and **Clear pending** (ends a pending reservation immediately — same as expiry; no Stripe call).
 
@@ -84,7 +86,7 @@ Hard-coded `wp_mail` in Australian English. No emojis. No “tax deductible”.
 - Donation tax receipt (HTML email after invoice.paid; resend from Xtra → Payments)
 - Annual donation summary per financial year (HTML + plain-text alternative; send from Xtra → Donation summaries)
 
-Sponsors can opt in to position update / newsletter emails (default on) and hour-start emails (default off) at checkout. Preferences are stored on each sponsorship row.
+Sponsors can opt in to position update / newsletter emails (default off) and hour-start emails (default off) at checkout. Postal address is optional. Preferences are stored on each sponsorship row.
 
 Hour-start emails need WP-Cron (or a real system cron hitting `wp-cron.php`) roughly every 5 minutes; the plugin registers a 5-minute schedule for that.
 
@@ -92,6 +94,7 @@ Hour-start emails need WP-Cron (or a real system cron hitting `wp-cron.php`) rou
 
 ## Changelog
 
+- **0.1.18** — Concept-test hardening. Late `checkout.session.completed` can no longer revive an expired or cleared hold over an active sponsor; conflict refunds resolve PaymentIntents on classic and newer Stripe invoices. Public `/lock` is rate-limited, capped, and limited to shown unpaid cells; **Back to the grid** releases the hold. `invoice.paid` can arrive before the subscription ID is stored (retry + metadata lookup) and Payments has **Sync from Stripe**. Failed renewals email the sponsor, reset the fail counter after a successful payment, and cancel the subscription when hours are released. Handles `customer.subscription.updated` and `checkout.session.expired`. Thank-you state requires a confirmed payment. Checkout address is optional; newsletter opt-in defaults off. Progress bar uses the weekly hour target. Funnel events: `xtra_grid_view`, `xtra_hours_selected`, `xtra_checkout_started`, `xtra_checkout_completed`.
 - **0.1.17** — New Settings field **Customer portal login link** (Stripe Dashboard → Settings → Billing → Customer portal → Activate login link; test and live links differ). Every sponsor email (confirmation, tax receipt, donation summary, hour-start, cancel scheduled, hours released) now carries a non-expiring **Manage your sponsorship** link ("Enter your email at the link to update your card or cancel."). New helper `Xtra_Stripe::manage_url()` returns the setting, falling back to a short-lived Billing Portal session (5s timeout, non-blocking) when blank.
 - **0.1.16** — Export CSV on Sponsors and Payments (FY filter). New **Donation summaries** submenu: per-FY donor table, preview, send (HTML in receipt branding, plain-text alternative, 40 per click), summaries CSV, send log table `{prefix}xtra_summary_log`. Payments table gains `status` (default `paid`) and `currency` (default `aud`) columns. HTML emails now carry a plain-text alternative part. DB version follows the plugin version (dbDelta on upgrade).
 - **0.1.15** — Donation receipts (HTML email, settings, Payments admin).

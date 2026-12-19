@@ -326,21 +326,51 @@ class Xtra_Mail {
 			: __( 'there', 'xtra' );
 
 		$subject = sprintf(
-			/* translators: 1: role, 2: organisation */
-			__( 'Your sponsored hour is starting — %1$s (%2$s)', 'xtra' ),
-			$ctx['role'],
+			/* translators: 1: weekday and hour, 2: organisation */
+			__( 'Your %1$s hour is starting — %2$s', 'xtra' ),
+			$when,
 			$ctx['org']
 		);
 		$body = sprintf(
-			"Hello %s,\n\nThe %s hour you sponsor at %s is starting now (%s).\n\nThank you for supporting this work.\n\n%s%s\n",
+			"Hello %s,\n\nRight now, the %s hour you sponsor is beginning.\n\nBecause of you, the %s at %s is available this hour for the people who need that time. That is a real hour of care, made possible by your monthly gift.\n\nThank you for making this hour possible.\n\n%s%s\n",
 			$name,
+			$when,
 			$ctx['role'],
 			$ctx['org'],
-			$when,
 			self::manage_block_text( Xtra_Stripe::manage_url( self::customer_id_from( array( $row ) ) ) ),
 			$ctx['org']
 		);
 		return self::send( $email, $subject, $body );
+	}
+
+	/**
+	 * Ask a sponsor to update their card after a failed invoice.
+	 *
+	 * @param array<int, object> $rows       Rows.
+	 * @param string             $manage_url Manage-your-sponsorship URL.
+	 */
+	public static function payment_failed( array $rows, string $manage_url ): void {
+		if ( empty( $rows ) ) {
+			return;
+		}
+		$first = $rows[0];
+		$ctx   = self::context_from_row( $first );
+		$subject = sprintf(
+			/* translators: %s organisation name */
+			__( 'Please update your card to keep your sponsorship — %s', 'xtra' ),
+			$ctx['org']
+		);
+		$body = sprintf(
+			"Hello %s,\n\nWe could not take the latest monthly payment for your sponsorship of the %s at %s.\n\nYour hours:\n\n%s\n\nMonthly amount: %s AUD\n\nPlease update your card using the Manage your sponsorship link below. If we still cannot take payment after the grace period, the hours will be released and the subscription will be cancelled so you are not billed later.\n\n%sThank you for supporting this work.\n\n%s\n",
+			$first->donor_name !== '' ? $first->donor_name : __( 'there', 'xtra' ),
+			$ctx['role'],
+			$ctx['org'],
+			self::hours_list( $rows ),
+			Xtra_Plugin::format_aud( self::monthly_total( $rows ) ),
+			self::manage_block_text( $manage_url ),
+			$ctx['org']
+		);
+		self::send( (string) $first->donor_email, $subject, $body );
 	}
 
 	/**

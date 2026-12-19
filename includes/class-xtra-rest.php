@@ -36,6 +36,15 @@ class Xtra_Rest {
 		);
 		register_rest_route(
 			self::NS,
+			'/unlock',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'unlock' ),
+				'permission_callback' => array( __CLASS__, 'public_permission' ),
+			)
+		);
+		register_rest_route(
+			self::NS,
 			'/checkout',
 			array(
 				'methods'             => 'POST',
@@ -82,6 +91,11 @@ class Xtra_Rest {
 			);
 		}
 
+		$rate_error = self::enforce_lock_rate_limit();
+		if ( is_wp_error( $rate_error ) ) {
+			return $rate_error;
+		}
+
 		$position_id = absint( $request->get_param( 'position_id' ) );
 		$cells_in    = $request->get_param( 'cells' );
 		if ( $position_id < 1 || get_post_type( $position_id ) !== Xtra_Cpt::POST_TYPE ) {
@@ -93,8 +107,6 @@ class Xtra_Rest {
 
 		$meta     = Xtra_Cpt::get_meta( $position_id );
 		$schedule = $meta['schedule'];
-		$hours    = Xtra_Cpt::hours_in_schedule( $schedule );
-		$days     = $schedule['days'];
 		$rate     = (int) $meta['hourly_monthly_rate'];
 		if ( $rate < 1 ) {
 			return new WP_Error( 'no_rate', __( 'This position does not have a monthly rate set.', 'xtra' ), array( 'status' => 400 ) );
@@ -108,8 +120,8 @@ class Xtra_Rest {
 			}
 			$dow  = isset( $cell['dow'] ) ? (int) $cell['dow'] : 0;
 			$hour = isset( $cell['hour'] ) ? (int) $cell['hour'] : -1;
-			if ( ! in_array( $dow, $days, true ) || ! in_array( $hour, $hours, true ) ) {
-				return new WP_Error( 'bad_cell', __( 'One of the selected hours is outside this timetable.', 'xtra' ), array( 'status' => 400 ) );
+			if ( ! Xtra_Cpt::is_lockable( $schedule, $dow, $hour ) ) {
+				return new WP_Error( 'bad_cell', __( 'One of the selected hours is not available to sponsor.', 'xtra' ), array( 'status' => 400 ) );
 			}
 			$key = $dow . '-' . $hour;
 			if ( isset( $seen[ $key ] ) ) {
@@ -122,6 +134,33 @@ class Xtra_Rest {
 			);
 		}
 
+		if ( empty( $cells ) ) {
+			return new WP_Error( 'no_cells', __( 'Select at least one hour.', 'xtra' ), array( 'status' => 400 ) );
+		}
+
+		$max_cells = max( 1, Xtra_Plugin::max_lock_cells() );
+		if ( count( $cells ) > $max_cells ) {
+			return new WP_Error(
+				'too_many_cells',
+				sprintf(
+					/* translators: %d maximum hours */
+					__( 'Please select at most %d hours at a time.', 'xtra' ),
+					$max_cells
+				),
+				array( 'status' => 400 )
+			);
+		}
+
+		$held = self::pending_cells_for_ip();
+		$max_held = max( 1, Xtra_Plugin::max_pending_cells_per_ip() );
+		if ( ( $held + count( $cells ) ) > $max_held ) {
+			return new WP_Error(
+				'pending_cap',
+				__( 'You already have hours reserved. Please complete checkout or go back to the grid to release them.', 'xtra' ),
+				array( 'status' => 429 )
+			);
+		}
+
 		$ids = Xtra_Db::lock_cells( $position_id, $cells, $rate );
 		if ( is_wp_error( $ids ) ) {
 			$ids->add_data( array( 'status' => 409 ) );
@@ -129,15 +168,18 @@ class Xtra_Rest {
 		}
 
 		$token = wp_generate_password( 32, false, false );
+		$ttl   = Xtra_Plugin::pending_minutes() * 60;
 		set_transient(
 			'xtra_lock_' . $token,
 			array(
-				'ids'          => $ids,
-				'position_id'  => $position_id,
-				'created'      => time(),
+				'ids'         => $ids,
+				'position_id' => $position_id,
+				'created'     => time(),
+				'ip'          => Xtra_Plugin::client_ip(),
 			),
-			Xtra_Plugin::pending_minutes() * 60
+			$ttl
 		);
+		self::remember_ip_lock( $token, count( $ids ), $ttl );
 
 		$amount = $rate * count( $ids );
 
@@ -150,6 +192,45 @@ class Xtra_Rest {
 				'amount_cents'   => $amount,
 				'amount_label'   => Xtra_Plugin::format_aud( $amount ),
 				'pending_minutes'=> Xtra_Plugin::pending_minutes(),
+			)
+		);
+	}
+
+	/**
+	 * Release a pending hold when the visitor goes back to the grid.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function unlock( WP_REST_Request $request ) {
+		$token = sanitize_text_field( (string) $request->get_param( 'token' ) );
+		$lock  = $token !== '' ? get_transient( 'xtra_lock_' . $token ) : false;
+		if ( ! is_array( $lock ) || empty( $lock['ids'] ) ) {
+			return rest_ensure_response(
+				array(
+					'ok'       => true,
+					'released' => 0,
+				)
+			);
+		}
+
+		$ids  = array_map( 'intval', (array) $lock['ids'] );
+		$rows = Xtra_Db::get_rows_by_ids( $ids );
+		foreach ( $rows as $row ) {
+			$session_id = isset( $row->stripe_session_id ) ? (string) $row->stripe_session_id : '';
+			if ( $session_id !== '' ) {
+				Xtra_Stripe::expire_checkout_session( $session_id );
+			}
+		}
+
+		$released = Xtra_Db::release_pending_ids( $ids );
+		delete_transient( 'xtra_lock_' . $token );
+		self::forget_ip_lock( $token );
+
+		return rest_ensure_response(
+			array(
+				'ok'       => true,
+				'released' => $released,
 			)
 		);
 	}
@@ -191,9 +272,9 @@ class Xtra_Rest {
 		$terms   = (bool) $request->get_param( 'terms' );
 		$return  = esc_url_raw( (string) $request->get_param( 'return_url' ) );
 
-		// Defaults if absent: news on, hour-start off.
+		// Defaults if absent: news off (no newsletter connected yet), hour-start off.
 		$opt_in_news_param = $request->get_param( 'opt_in_news' );
-		$opt_in_news       = null === $opt_in_news_param ? true : (bool) $opt_in_news_param;
+		$opt_in_news       = null === $opt_in_news_param ? false : (bool) $opt_in_news_param;
 		$opt_in_hour_param = $request->get_param( 'opt_in_hour_start' );
 		$opt_in_hour_start = null === $opt_in_hour_param ? false : (bool) $opt_in_hour_param;
 
@@ -203,12 +284,8 @@ class Xtra_Rest {
 		if ( $email === '' || ! is_email( $email ) ) {
 			return new WP_Error( 'email', __( 'Please enter a valid email address.', 'xtra' ), array( 'status' => 400 ) );
 		}
-		if ( $address === '' || $suburb === '' || $state === '' || $postcode === '' ) {
-			return new WP_Error(
-				'address',
-				__( 'Please enter your postal address. We need this for donation receipts.', 'xtra' ),
-				array( 'status' => 400 )
-			);
+		if ( $postcode !== '' && ! preg_match( '/^[0-9]{4}$/', $postcode ) ) {
+			return new WP_Error( 'postcode', __( 'Please enter a 4-digit postcode, or leave the address blank.', 'xtra' ), array( 'status' => 400 ) );
 		}
 		if ( ! $terms ) {
 			return new WP_Error(
@@ -248,7 +325,7 @@ class Xtra_Rest {
 
 		$sep     = str_contains( $return, '?' ) ? '&' : '?';
 		$success = $return . $sep . 'xtra_success=1&session_id={CHECKOUT_SESSION_ID}';
-		$cancel  = $return . $sep . 'xtra_cancelled=1';
+		$cancel  = $return . $sep . 'xtra_cancelled=1&session_id={CHECKOUT_SESSION_ID}';
 
 		$session = Xtra_Stripe::create_checkout_session( $live, $donor, $success, $cancel );
 		if ( is_wp_error( $session ) ) {
@@ -307,5 +384,91 @@ class Xtra_Rest {
 
 		error_log( 'Xtra Webhook Handled Successfully.' );
 		return rest_ensure_response( array( 'received' => true ) );
+	}
+
+	/**
+	 * Reject lock floods from one IP.
+	 *
+	 * @return true|WP_Error
+	 */
+	private static function enforce_lock_rate_limit() {
+		$ip     = Xtra_Plugin::client_ip();
+		$key    = 'xtra_lock_rl_' . md5( $ip );
+		$window = max( 60, Xtra_Plugin::lock_rate_window() );
+		$limit  = max( 1, Xtra_Plugin::lock_rate_limit() );
+		$count  = (int) get_transient( $key );
+		if ( $count >= $limit ) {
+			return new WP_Error(
+				'rate_limited',
+				__( 'Too many reservation attempts. Please wait a few minutes and try again.', 'xtra' ),
+				array( 'status' => 429 )
+			);
+		}
+		set_transient( $key, $count + 1, $window );
+		return true;
+	}
+
+	/**
+	 * Transient key for pending lock tokens held by the current IP.
+	 */
+	private static function ip_lock_key(): string {
+		return 'xtra_lock_ip_' . md5( Xtra_Plugin::client_ip() );
+	}
+
+	/**
+	 * Live pending cell count currently attributed to this IP.
+	 */
+	private static function pending_cells_for_ip(): int {
+		$held = get_transient( self::ip_lock_key() );
+		if ( ! is_array( $held ) ) {
+			return 0;
+		}
+		$total = 0;
+		foreach ( $held as $token => $count ) {
+			$lock = get_transient( 'xtra_lock_' . $token );
+			if ( ! is_array( $lock ) || empty( $lock['ids'] ) ) {
+				continue;
+			}
+			$live = 0;
+			foreach ( Xtra_Db::get_rows_by_ids( (array) $lock['ids'] ) as $row ) {
+				if ( $row->status === 'pending' && empty( $row->ended_at ) ) {
+					++$live;
+				}
+			}
+			if ( $live > 0 ) {
+				$total += $live;
+			}
+		}
+		return $total;
+	}
+
+	/**
+	 * Remember a lock token against this IP.
+	 */
+	private static function remember_ip_lock( string $token, int $count, int $ttl ): void {
+		$key  = self::ip_lock_key();
+		$held = get_transient( $key );
+		if ( ! is_array( $held ) ) {
+			$held = array();
+		}
+		$held[ $token ] = $count;
+		set_transient( $key, $held, max( 60, $ttl ) );
+	}
+
+	/**
+	 * Drop a lock token from this IP's pending map.
+	 */
+	private static function forget_ip_lock( string $token ): void {
+		$key  = self::ip_lock_key();
+		$held = get_transient( $key );
+		if ( ! is_array( $held ) || ! isset( $held[ $token ] ) ) {
+			return;
+		}
+		unset( $held[ $token ] );
+		if ( empty( $held ) ) {
+			delete_transient( $key );
+			return;
+		}
+		set_transient( $key, $held, Xtra_Plugin::pending_minutes() * 60 );
 	}
 }

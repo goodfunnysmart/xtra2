@@ -162,7 +162,7 @@ class Xtra_Stripe {
 					'donor_state'       => (string) ( $donor['state'] ?? '' ),
 					'donor_postcode'    => (string) ( $donor['postcode'] ?? '' ),
 					'message'           => $donor['message'] !== '' ? (string) $donor['message'] : null,
-					'opt_in_news'       => (int) ( $donor['opt_in_news'] ?? 1 ) ? 1 : 0,
+					'opt_in_news'       => ! empty( $donor['opt_in_news'] ) ? 1 : 0,
 					'opt_in_hour_start' => (int) ( $donor['opt_in_hour_start'] ?? 0 ) ? 1 : 0,
 					'pending_until'     => $until,
 				)
@@ -279,6 +279,116 @@ class Xtra_Stripe {
 	}
 
 	/**
+	 * Expire an open Checkout Session so a released hold cannot still be paid.
+	 *
+	 * @return array<string, mixed>|WP_Error|true
+	 */
+	public static function expire_checkout_session( string $session_id ) {
+		if ( $session_id === '' || ! str_starts_with( $session_id, 'cs_' ) ) {
+			return true;
+		}
+		if ( ! Xtra_Plugin::stripe_configured() ) {
+			return true;
+		}
+		$result = self::request( 'POST', '/checkout/sessions/' . rawurlencode( $session_id ) . '/expire', array(), 8 );
+		if ( is_wp_error( $result ) ) {
+			error_log( 'Xtra: could not expire Checkout Session ' . $session_id . ' — ' . $result->get_error_message() );
+		}
+		return $result;
+	}
+
+	/**
+	 * Subscription id from a classic or newer Invoice object.
+	 *
+	 * @param array<string, mixed> $invoice Invoice.
+	 */
+	public static function invoice_subscription_id( array $invoice ): string {
+		$id = self::object_id( $invoice['subscription'] ?? '' );
+		if ( $id !== '' ) {
+			return $id;
+		}
+		if ( ! empty( $invoice['parent']['subscription_details']['subscription'] ) ) {
+			return self::object_id( $invoice['parent']['subscription_details']['subscription'] );
+		}
+		if ( ! empty( $invoice['subscription_details']['subscription'] ) ) {
+			return self::object_id( $invoice['subscription_details']['subscription'] );
+		}
+		if ( ! empty( $invoice['lines']['data'] ) && is_array( $invoice['lines']['data'] ) ) {
+			foreach ( $invoice['lines']['data'] as $line ) {
+				if ( ! is_array( $line ) ) {
+					continue;
+				}
+				$line_sub = self::object_id( $line['subscription'] ?? '' );
+				if ( $line_sub !== '' ) {
+					return $line_sub;
+				}
+				if ( ! empty( $line['parent']['subscription_item_details']['subscription'] ) ) {
+					$line_sub = self::object_id( $line['parent']['subscription_item_details']['subscription'] );
+					if ( $line_sub !== '' ) {
+						return $line_sub;
+					}
+				}
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * PaymentIntent id from a classic or newer Invoice object.
+	 *
+	 * @param array<string, mixed> $invoice Invoice.
+	 */
+	public static function invoice_payment_intent_id( array $invoice ): string {
+		$id = self::object_id( $invoice['payment_intent'] ?? '' );
+		if ( $id !== '' ) {
+			return $id;
+		}
+		if ( ! empty( $invoice['payments']['data'] ) && is_array( $invoice['payments']['data'] ) ) {
+			foreach ( $invoice['payments']['data'] as $payment ) {
+				if ( ! is_array( $payment ) ) {
+					continue;
+				}
+				$pi = self::object_id( $payment['payment']['payment_intent'] ?? '' );
+				if ( $pi !== '' ) {
+					return $pi;
+				}
+				$pi = self::object_id( $payment['payment_intent'] ?? '' );
+				if ( $pi !== '' ) {
+					return $pi;
+				}
+			}
+		}
+		if ( ! empty( $invoice['confirmation_secret']['payment_intent'] ) ) {
+			return self::object_id( $invoice['confirmation_secret']['payment_intent'] );
+		}
+		return '';
+	}
+
+	/**
+	 * Charge id from a classic Invoice object.
+	 *
+	 * @param array<string, mixed> $invoice Invoice.
+	 */
+	public static function invoice_charge_id( array $invoice ): string {
+		$id = self::object_id( $invoice['charge'] ?? '' );
+		if ( $id !== '' ) {
+			return $id;
+		}
+		if ( ! empty( $invoice['payments']['data'] ) && is_array( $invoice['payments']['data'] ) ) {
+			foreach ( $invoice['payments']['data'] as $payment ) {
+				if ( ! is_array( $payment ) ) {
+					continue;
+				}
+				$charge = self::object_id( $payment['payment']['charge'] ?? '' );
+				if ( $charge !== '' ) {
+					return $charge;
+				}
+			}
+		}
+		return '';
+	}
+
+	/**
 	 * Verify Stripe-Signature header against the raw payload.
 	 */
 	public static function verify_signature( string $payload, string $header, string $secret ): bool {
@@ -329,6 +439,9 @@ class Xtra_Stripe {
 					error_log( 'Xtra Checkout Completed Error: ' . $result->get_error_message() );
 				}
 				break;
+			case 'checkout.session.expired':
+				$result = self::on_checkout_expired( $object );
+				break;
 			case 'invoice.paid':
 				$result = self::on_invoice_paid( $object );
 				if ( is_wp_error( $result ) ) {
@@ -337,6 +450,9 @@ class Xtra_Stripe {
 				break;
 			case 'invoice.payment_failed':
 				$result = self::on_payment_failed( $object );
+				break;
+			case 'customer.subscription.updated':
+				$result = self::on_subscription_updated( $object );
 				break;
 			case 'customer.subscription.deleted':
 				$result = self::on_subscription_deleted( $object );
@@ -403,7 +519,7 @@ class Xtra_Stripe {
 
 		$already = true;
 		foreach ( $rows as $row ) {
-			if ( $row->status !== 'sponsored' && $row->status !== 'cancelling' ) {
+			if ( ! empty( $row->ended_at ) || ( $row->status !== 'sponsored' && $row->status !== 'cancelling' ) ) {
 				$already = false;
 				break;
 			}
@@ -414,19 +530,20 @@ class Xtra_Stripe {
 			return true;
 		}
 
+		// Always refuse to sponsor a cell that another live row already holds.
+		// Expired/cleared holds keep status=pending and only set ended_at, so the
+		// previous check skipped them and a late payment could revive the old row.
 		$conflict = false;
 		foreach ( $rows as $row ) {
-			if ( ! empty( $row->ended_at ) && $row->status !== 'pending' ) {
-				$other = Xtra_Db::live_row_for_cell(
-					(int) $row->position_id,
-					(int) $row->dow,
-					(int) $row->hour,
-					(int) $row->id
-				);
-				if ( $other ) {
-					$conflict = true;
-					break;
-				}
+			$other = Xtra_Db::live_row_for_cell(
+				(int) $row->position_id,
+				(int) $row->dow,
+				(int) $row->hour,
+				(int) $row->id
+			);
+			if ( $other ) {
+				$conflict = true;
+				break;
 			}
 		}
 
@@ -633,18 +750,31 @@ class Xtra_Stripe {
 			}
 		}
 
-		// Final fallback: match most recent pending rows for this email if session email matches.
-		$customer_email = isset( $session['customer_details']['email'] ) ? (string) $session['customer_email'] : '';
-		if ( $customer_email === '' && ! empty( $session['customer_email'] ) ) {
+		// Last-resort match: live pending rows for this email on this position only.
+		$customer_email = '';
+		if ( ! empty( $session['customer_details']['email'] ) ) {
+			$customer_email = (string) $session['customer_details']['email'];
+		} elseif ( ! empty( $session['customer_email'] ) ) {
 			$customer_email = (string) $session['customer_email'];
 		}
-		if ( $customer_email !== '' ) {
+		$position_id = 0;
+		if ( ! empty( $session['metadata']['xtra_position_id'] ) ) {
+			$position_id = (int) $session['metadata']['xtra_position_id'];
+		}
+		if ( $customer_email !== '' && $position_id > 0 ) {
 			global $wpdb;
 			$table = Xtra_Db::table();
 			$rows  = $wpdb->get_results(
 				$wpdb->prepare(
-					"SELECT * FROM {$table} WHERE donor_email = %s AND status = 'pending' ORDER BY id DESC LIMIT 5",
-					$customer_email
+					"SELECT * FROM {$table}
+					WHERE donor_email = %s
+						AND position_id = %d
+						AND status = 'pending'
+						AND ended_at IS NULL
+					ORDER BY id DESC
+					LIMIT 8",
+					$customer_email,
+					$position_id
 				)
 			);
 			if ( is_array( $rows ) && ! empty( $rows ) ) {
@@ -672,16 +802,24 @@ class Xtra_Stripe {
 			return 0;
 		}
 
-		$sub_id = self::object_id( $invoice['subscription'] ?? '' );
+		$sub_id = self::invoice_subscription_id( $invoice );
 		if ( $sub_id === '' ) {
 			return 0;
 		}
 
-		$rows = Xtra_Db::get_rows_by_subscription( $sub_id );
+		$rows = self::rows_for_invoice_subscription( $invoice, $sub_id );
 		if ( empty( $rows ) ) {
-			$rows = self::ended_rows_by_subscription( $sub_id );
+			return 0;
 		}
-		if ( empty( $rows ) ) {
+
+		$recordable = false;
+		foreach ( $rows as $row ) {
+			if ( in_array( (string) $row->status, array( 'sponsored', 'cancelling', 'cancelled' ), true ) ) {
+				$recordable = true;
+				break;
+			}
+		}
+		if ( ! $recordable ) {
 			return 0;
 		}
 
@@ -783,8 +921,11 @@ class Xtra_Stripe {
 					);
 				}
 				$id = self::record_invoice_payment( $invoice );
-				if ( $id > 0 && ! $existed ) {
-					++$created;
+				if ( $id > 0 ) {
+					self::maybe_send_recorded_receipt( $id );
+					if ( ! $existed ) {
+						++$created;
+					}
 				}
 			}
 
@@ -798,6 +939,156 @@ class Xtra_Stripe {
 		} while ( $starting_after );
 
 		return $created;
+	}
+
+	/**
+	 * Live or historical rows for an invoice subscription, attaching IDs from metadata if needed.
+	 *
+	 * @param array<string, mixed> $invoice Invoice.
+	 * @return array<int, object>
+	 */
+	private static function rows_for_invoice_subscription( array $invoice, string $sub_id ): array {
+		$rows = Xtra_Db::get_rows_by_subscription( $sub_id );
+		if ( ! empty( $rows ) ) {
+			return $rows;
+		}
+		$rows = self::ended_rows_by_subscription( $sub_id );
+		if ( ! empty( $rows ) ) {
+			return $rows;
+		}
+
+		$ids_csv = '';
+		if ( ! empty( $invoice['subscription_details']['metadata']['xtra_sponsorship_ids'] ) ) {
+			$ids_csv = (string) $invoice['subscription_details']['metadata']['xtra_sponsorship_ids'];
+		} elseif ( ! empty( $invoice['parent']['subscription_details']['metadata']['xtra_sponsorship_ids'] ) ) {
+			$ids_csv = (string) $invoice['parent']['subscription_details']['metadata']['xtra_sponsorship_ids'];
+		} elseif ( ! empty( $invoice['metadata']['xtra_sponsorship_ids'] ) ) {
+			$ids_csv = (string) $invoice['metadata']['xtra_sponsorship_ids'];
+		}
+
+		$subscription = null;
+		if ( $ids_csv === '' && $sub_id !== '' ) {
+			$subscription = self::request( 'GET', '/subscriptions/' . rawurlencode( $sub_id ) );
+			if ( ! is_wp_error( $subscription ) && ! empty( $subscription['metadata']['xtra_sponsorship_ids'] ) ) {
+				$ids_csv = (string) $subscription['metadata']['xtra_sponsorship_ids'];
+			}
+		}
+
+		$ids = array_filter( array_map( 'intval', explode( ',', $ids_csv ) ) );
+		if ( empty( $ids ) ) {
+			return array();
+		}
+		$rows = Xtra_Db::get_rows_by_ids( $ids );
+		if ( empty( $rows ) ) {
+			return array();
+		}
+
+		$customer_id = self::object_id( $invoice['customer'] ?? '' );
+		if ( $customer_id === '' && is_array( $subscription ) ) {
+			$customer_id = self::object_id( $subscription['customer'] ?? '' );
+		}
+		foreach ( $rows as $row ) {
+			$update = array(
+				'stripe_subscription_id' => $sub_id,
+			);
+			if ( $customer_id !== '' ) {
+				$update['stripe_customer_id'] = $customer_id;
+			}
+			Xtra_Db::update_row( (int) $row->id, $update );
+			$row->stripe_subscription_id = $sub_id;
+			if ( $customer_id !== '' ) {
+				$row->stripe_customer_id = $customer_id;
+			}
+		}
+		return $rows;
+	}
+
+	/**
+	 * Make sure invoice.paid can see sponsorship rows, activating a completed checkout if needed.
+	 *
+	 * @param array<string, mixed> $invoice Invoice.
+	 * @return true|WP_Error
+	 */
+	private static function ensure_subscription_rows( array $invoice, string $sub_id ) {
+		$rows = self::rows_for_invoice_subscription( $invoice, $sub_id );
+		if ( empty( $rows ) ) {
+			if ( self::invoice_looks_like_xtra( $invoice, $sub_id ) ) {
+				return new WP_Error(
+					'invoice_unmatched',
+					__( 'Paid invoice arrived before the sponsorship was stored. Stripe will retry.', 'xtra' ),
+					array( 'status' => 500 )
+				);
+			}
+			return true;
+		}
+
+		$needs_activation = false;
+		foreach ( $rows as $row ) {
+			if ( $row->status === 'pending' || ! empty( $row->ended_at ) ) {
+				$needs_activation = true;
+				break;
+			}
+		}
+		if ( ! $needs_activation ) {
+			return true;
+		}
+
+		$session_id = '';
+		foreach ( $rows as $row ) {
+			if ( ! empty( $row->stripe_session_id ) ) {
+				$session_id = (string) $row->stripe_session_id;
+				break;
+			}
+		}
+		if ( $session_id !== '' ) {
+			$session = self::request( 'GET', '/checkout/sessions/' . rawurlencode( $session_id ) );
+			if ( ! is_wp_error( $session ) ) {
+				return self::apply_checkout_completed( $session );
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether this invoice belongs to an Xtra sponsorship (retry rather than drop).
+	 *
+	 * @param array<string, mixed> $invoice Invoice.
+	 */
+	private static function invoice_looks_like_xtra( array $invoice, string $sub_id ): bool {
+		if ( ! empty( $invoice['metadata']['xtra_sponsorship_ids'] ) ) {
+			return true;
+		}
+		if ( ! empty( $invoice['subscription_details']['metadata']['xtra_sponsorship_ids'] ) ) {
+			return true;
+		}
+		if ( ! empty( $invoice['parent']['subscription_details']['metadata']['xtra_sponsorship_ids'] ) ) {
+			return true;
+		}
+		if ( $sub_id === '' ) {
+			return false;
+		}
+		$subscription = self::request( 'GET', '/subscriptions/' . rawurlencode( $sub_id ) );
+		if ( is_wp_error( $subscription ) ) {
+			// Prefer a Stripe retry over dropping a paid invoice we could not classify.
+			return true;
+		}
+		return ! empty( $subscription['metadata']['xtra_sponsorship_ids'] );
+	}
+
+	/**
+	 * Clear the consecutive failed-payment counter after a successful renewal.
+	 */
+	private static function reset_fail_count( string $sub_id ): void {
+		if ( $sub_id === '' ) {
+			return;
+		}
+		$counts = get_option( Xtra_Plugin::FAIL_COUNTS_KEY, array() );
+		if ( ! is_array( $counts ) || ! isset( $counts[ $sub_id ] ) ) {
+			return;
+		}
+		unset( $counts[ $sub_id ] );
+		update_option( Xtra_Plugin::FAIL_COUNTS_KEY, $counts, false );
 	}
 
 	/**
@@ -824,19 +1115,42 @@ class Xtra_Stripe {
 	 * @return true|WP_Error
 	 */
 	private static function on_invoice_paid( array $invoice ) {
+		$sub_id = self::invoice_subscription_id( $invoice );
+		if ( $sub_id !== '' ) {
+			self::reset_fail_count( $sub_id );
+			$ready = self::ensure_subscription_rows( $invoice, $sub_id );
+			if ( is_wp_error( $ready ) ) {
+				return $ready;
+			}
+		}
+
 		$payment_id = self::record_invoice_payment( $invoice );
 		if ( $payment_id < 1 ) {
+			if ( $sub_id !== '' && self::invoice_looks_like_xtra( $invoice, $sub_id ) ) {
+				return new WP_Error(
+					'invoice_unmatched',
+					__( 'Paid invoice arrived before the sponsorship was stored. Stripe will retry.', 'xtra' ),
+					array( 'status' => 500 )
+				);
+			}
 			return true;
 		}
 
+		self::maybe_send_recorded_receipt( $payment_id );
+		return true;
+	}
+
+	/**
+	 * Send a tax receipt if this payment has not had one yet.
+	 */
+	public static function maybe_send_recorded_receipt( int $payment_id ): void {
 		$payment = Xtra_Db::get_payment( $payment_id );
 		if ( ! $payment || (int) $payment->amount_cents < 1 ) {
-			return true;
+			return;
 		}
 		if ( ! empty( $payment->receipt_sent_at ) ) {
-			return true;
+			return;
 		}
-
 		$sent = Xtra_Mail::payment_receipt( $payment );
 		if ( $sent ) {
 			Xtra_Db::update_payment(
@@ -846,8 +1160,6 @@ class Xtra_Stripe {
 				)
 			);
 		}
-
-		return true;
 	}
 
 	/**
@@ -857,11 +1169,14 @@ class Xtra_Stripe {
 	 * @return true|WP_Error
 	 */
 	private static function on_payment_failed( array $invoice ) {
-		$sub_id = self::object_id( $invoice['subscription'] ?? '' );
+		$sub_id = self::invoice_subscription_id( $invoice );
 		if ( $sub_id === '' ) {
 			return true;
 		}
 		$rows = Xtra_Db::get_rows_by_subscription( $sub_id );
+		if ( empty( $rows ) ) {
+			$rows = self::rows_for_invoice_subscription( $invoice, $sub_id );
+		}
 		if ( empty( $rows ) ) {
 			return true;
 		}
@@ -873,9 +1188,17 @@ class Xtra_Stripe {
 		$counts[ $sub_id ] = isset( $counts[ $sub_id ] ) ? (int) $counts[ $sub_id ] + 1 : 1;
 		update_option( Xtra_Plugin::FAIL_COUNTS_KEY, $counts, false );
 
+		$customer_id = self::object_id( $invoice['customer'] ?? '' );
+		if ( $customer_id === '' ) {
+			$customer_id = Xtra_Mail::customer_id_from( $rows );
+		}
+		Xtra_Mail::payment_failed( $rows, Xtra_Stripe::manage_url( $customer_id ) );
+
 		if ( $counts[ $sub_id ] <= 1 ) {
 			return true;
 		}
+
+		self::cancel_now( $sub_id );
 
 		$now = Xtra_Plugin::now_mysql();
 		foreach ( $rows as $row ) {
@@ -886,7 +1209,84 @@ class Xtra_Stripe {
 				)
 			);
 		}
+		self::reset_fail_count( $sub_id );
 		Xtra_Mail::cell_released( $rows );
+		return true;
+	}
+
+	/**
+	 * checkout.session.expired → release abandoned pending holds immediately.
+	 *
+	 * @param array<string, mixed> $session Session.
+	 * @return true
+	 */
+	private static function on_checkout_expired( array $session ) {
+		$session_id = isset( $session['id'] ) ? (string) $session['id'] : '';
+		if ( $session_id !== '' ) {
+			Xtra_Db::release_pending_session( $session_id );
+		}
+		return true;
+	}
+
+	/**
+	 * customer.subscription.updated → reflect Billing Portal cancel-at-period-end.
+	 *
+	 * @param array<string, mixed> $subscription Subscription.
+	 * @return true
+	 */
+	private static function on_subscription_updated( array $subscription ) {
+		$sub_id = self::object_id( $subscription['id'] ?? $subscription );
+		if ( $sub_id === '' ) {
+			return true;
+		}
+		$rows = Xtra_Db::get_rows_by_subscription( $sub_id );
+		if ( empty( $rows ) ) {
+			return true;
+		}
+
+		$status = isset( $subscription['status'] ) ? (string) $subscription['status'] : '';
+		if ( in_array( $status, array( 'canceled', 'incomplete_expired' ), true ) ) {
+			return self::on_subscription_deleted( $subscription );
+		}
+
+		$cancel_at_period_end = ! empty( $subscription['cancel_at_period_end'] );
+		$cancel_at_ts         = ! empty( $subscription['cancel_at'] ) ? (int) $subscription['cancel_at'] : 0;
+		$wants_cancel         = $cancel_at_period_end || $cancel_at_ts > 0;
+
+		if ( $wants_cancel ) {
+			$already = true;
+			foreach ( $rows as $row ) {
+				if ( $row->status !== 'cancelling' ) {
+					$already = false;
+					break;
+				}
+			}
+			if ( $already ) {
+				return true;
+			}
+			if ( $cancel_at_ts > 0 ) {
+				$cancel_at = wp_date( 'Y-m-d H:i:s', $cancel_at_ts );
+			} elseif ( ! empty( $subscription['current_period_end'] ) ) {
+				$cancel_at = wp_date( 'Y-m-d H:i:s', (int) $subscription['current_period_end'] );
+			} else {
+				$cancel_at = Xtra_Plugin::end_of_cancel_month()->format( 'Y-m-d H:i:s' );
+			}
+			Xtra_Db::mark_cancelling( $rows, $cancel_at );
+			Xtra_Mail::cancel_scheduled( $rows, $cancel_at );
+			return true;
+		}
+
+		foreach ( $rows as $row ) {
+			if ( $row->status === 'cancelling' ) {
+				Xtra_Db::update_row(
+					(int) $row->id,
+					array(
+						'status'    => 'sponsored',
+						'cancel_at' => null,
+					)
+				);
+			}
+		}
 		return true;
 	}
 
@@ -929,20 +1329,51 @@ class Xtra_Stripe {
 	 * @param array<string, mixed> $session Session.
 	 */
 	private static function refund_session( array $session ): void {
-		$pi = '';
-		if ( ! empty( $session['payment_intent'] ) && is_string( $session['payment_intent'] ) ) {
-			$pi = $session['payment_intent'];
-		} elseif ( ! empty( $session['invoice'] ) ) {
-			$invoice_id = is_string( $session['invoice'] ) ? $session['invoice'] : '';
+		$pi     = self::object_id( $session['payment_intent'] ?? '' );
+		$charge = '';
+
+		if ( $pi === '' ) {
+			$invoice_id = self::object_id( $session['invoice'] ?? '' );
+			if ( $invoice_id === '' && ! empty( $session['subscription'] ) ) {
+				$sub_id = self::object_id( $session['subscription'] );
+				if ( $sub_id !== '' ) {
+					$sub = self::request( 'GET', '/subscriptions/' . rawurlencode( $sub_id ) );
+					if ( ! is_wp_error( $sub ) ) {
+						$invoice_id = self::object_id( $sub['latest_invoice'] ?? '' );
+					}
+				}
+			}
 			if ( $invoice_id !== '' ) {
-				$invoice = self::request( 'GET', '/invoices/' . rawurlencode( $invoice_id ) );
-				if ( ! is_wp_error( $invoice ) && ! empty( $invoice['payment_intent'] ) && is_string( $invoice['payment_intent'] ) ) {
-					$pi = $invoice['payment_intent'];
+				$invoice = self::request(
+					'GET',
+					'/invoices/' . rawurlencode( $invoice_id ) . '?expand[]=payments'
+				);
+				if ( ! is_wp_error( $invoice ) ) {
+					$pi     = self::invoice_payment_intent_id( $invoice );
+					$charge = self::invoice_charge_id( $invoice );
+					if ( $pi === '' ) {
+						$payments = self::request(
+							'GET',
+							'/invoice_payments',
+							array(
+								'invoice' => $invoice_id,
+								'limit'   => 10,
+							)
+						);
+						if ( ! is_wp_error( $payments ) && ! empty( $payments['data'] ) && is_array( $payments['data'] ) ) {
+							$pi = self::invoice_payment_intent_id( array( 'payments' => $payments ) );
+						}
+					}
 				}
 			}
 		}
+
 		if ( $pi !== '' ) {
 			self::request( 'POST', '/refunds', array( 'payment_intent' => $pi ) );
+			return;
+		}
+		if ( $charge !== '' ) {
+			self::request( 'POST', '/refunds', array( 'charge' => $charge ) );
 		}
 	}
 

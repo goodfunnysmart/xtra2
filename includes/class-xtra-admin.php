@@ -24,6 +24,7 @@ class Xtra_Admin {
 		add_action( 'admin_post_xtra_clear_pending', array( __CLASS__, 'handle_clear_pending' ) );
 		add_action( 'admin_post_xtra_resend_confirm', array( __CLASS__, 'handle_resend_confirm' ) );
 		add_action( 'admin_post_xtra_resend_receipt', array( __CLASS__, 'handle_resend_receipt' ) );
+		add_action( 'admin_post_xtra_sync_payments', array( __CLASS__, 'handle_sync_payments' ) );
 		add_action( 'admin_post_xtra_export_sponsors', array( __CLASS__, 'handle_export_sponsors' ) );
 		add_action( 'admin_post_xtra_export_payments', array( __CLASS__, 'handle_export_payments' ) );
 		add_action( 'admin_post_xtra_donation_summaries', array( __CLASS__, 'handle_donation_summaries' ) );
@@ -271,7 +272,7 @@ class Xtra_Admin {
 
 		echo '<tr><th>' . esc_html__( 'Webhook URL', 'xtra' ) . '</th><td>';
 		echo '<code>' . esc_html( $webhook ) . '</code>';
-		echo '<p class="description">' . esc_html__( 'In the Stripe Dashboard, send checkout.session.completed, invoice.paid, invoice.payment_failed, and customer.subscription.deleted to this URL.', 'xtra' ) . '</p>';
+		echo '<p class="description">' . esc_html__( 'In the Stripe Dashboard, send checkout.session.completed, checkout.session.expired, invoice.paid, invoice.payment_failed, customer.subscription.updated, and customer.subscription.deleted to this URL.', 'xtra' ) . '</p>';
 		echo '</td></tr>';
 
 		echo '</table>';
@@ -634,6 +635,16 @@ class Xtra_Admin {
 		if ( isset( $_GET['xtra_notice'] ) && 'receipt_resent' === $_GET['xtra_notice'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Tax receipt resent.', 'xtra' ) . '</p></div>';
 		}
+		if ( isset( $_GET['xtra_notice'] ) && 'payments_synced' === $_GET['xtra_notice'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$created = isset( $_GET['created'] ) ? absint( $_GET['created'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html(
+				sprintf(
+					/* translators: %d number of new payments */
+					_n( 'Synced from Stripe. %d new payment recorded.', 'Synced from Stripe. %d new payments recorded.', $created, 'xtra' ),
+					$created
+				)
+			) . '</p></div>';
+		}
 		if ( ! empty( $_GET['xtra_error'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			echo '<div class="notice notice-error"><p>' . esc_html( sanitize_text_field( wp_unslash( $_GET['xtra_error'] ) ) ) . '</p></div>'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		}
@@ -649,6 +660,24 @@ class Xtra_Admin {
 		}
 		echo '</select> ';
 		submit_button( __( 'Export CSV', 'xtra' ), 'secondary', '', false );
+		echo '</form>';
+
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="xtra-sync-form" style="margin:12px 0;">';
+		echo '<input type="hidden" name="action" value="xtra_sync_payments" />';
+		wp_nonce_field( 'xtra_sync_payments' );
+		echo '<label for="xtra_sync_fy">' . esc_html__( 'Sync financial year', 'xtra' ) . '</label> ';
+		echo '<select name="fy" id="xtra_sync_fy">';
+		foreach ( Xtra_Receipts::data_financial_year_options() as $fy_key => $fy_label ) {
+			printf(
+				'<option value="%s"%s>%s</option>',
+				esc_attr( $fy_key ),
+				selected( $fy_key, Xtra_Receipts::current_financial_year(), false ),
+				esc_html( $fy_label )
+			);
+		}
+		echo '</select> ';
+		submit_button( __( 'Sync from Stripe', 'xtra' ), 'secondary', '', false );
+		echo '<p class="description">' . esc_html__( 'Pulls paid Stripe invoices for the selected financial year into this list and sends any missing tax receipts.', 'xtra' ) . '</p>';
 		echo '</form>';
 
 		$payments = Xtra_Db::list_payments( 100 );
@@ -1299,6 +1328,44 @@ class Xtra_Admin {
 	}
 
 	/**
+	 * Admin-post: pull paid Stripe invoices for a financial year and send missing receipts.
+	 */
+	public static function handle_sync_payments(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You do not have permission to do that.', 'xtra' ) );
+		}
+		check_admin_referer( 'xtra_sync_payments' );
+
+		$redirect = admin_url( 'admin.php?page=xtra-payments' );
+		$fy       = isset( $_POST['fy'] ) ? sanitize_text_field( wp_unslash( $_POST['fy'] ) ) : Xtra_Receipts::current_financial_year();
+		if ( ! Xtra_Receipts::is_financial_year( $fy ) ) {
+			wp_safe_redirect( add_query_arg( 'xtra_error', rawurlencode( __( 'That financial year is not valid.', 'xtra' ) ), $redirect ) );
+			exit;
+		}
+
+		if ( function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( 300 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
+
+		$result = Xtra_Stripe::sync_payments_for_fy( $fy );
+		if ( is_wp_error( $result ) ) {
+			wp_safe_redirect( add_query_arg( 'xtra_error', rawurlencode( $result->get_error_message() ), $redirect ) );
+			exit;
+		}
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'xtra_notice' => 'payments_synced',
+					'created'     => (int) $result,
+				),
+				$redirect
+			)
+		);
+		exit;
+	}
+
+	/**
 	 * Admin-post: resend a payment tax receipt email.
 	 */
 	public static function handle_resend_receipt(): void {
@@ -1550,12 +1617,18 @@ class Xtra_Admin {
 			exit;
 		}
 
-		Xtra_Db::update_row(
-			(int) $row->id,
-			array(
-				'ended_at' => Xtra_Plugin::now_mysql(),
-			)
-		);
+		$session_id = isset( $row->stripe_session_id ) ? (string) $row->stripe_session_id : '';
+		if ( $session_id !== '' ) {
+			Xtra_Stripe::expire_checkout_session( $session_id );
+			Xtra_Db::release_pending_session( $session_id );
+		} else {
+			Xtra_Db::update_row(
+				(int) $row->id,
+				array(
+					'ended_at' => Xtra_Plugin::now_mysql(),
+				)
+			);
+		}
 
 		wp_safe_redirect( add_query_arg( 'xtra_notice', 'pending_cleared', $redirect ) );
 		exit;

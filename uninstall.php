@@ -75,6 +75,7 @@ if ( is_array( $demo_pages ) ) {
 }
 
 wp_clear_scheduled_hook( 'xtra_hourly_maintenance' );
+wp_clear_scheduled_hook( 'xtra_hour_start_emails' );
 
 $lock_like = $wpdb->esc_like( '_transient_xtra_lock_' ) . '%';
 $wpdb->query(

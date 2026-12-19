@@ -158,6 +158,13 @@ class Xtra_Cpt {
 	}
 
 	/**
+	 * Whether a visitor may lock this cell: shown on the public grid and not grant-funded.
+	 */
+	public static function is_lockable( array $schedule, int $dow, int $hour ): bool {
+		return self::is_shown( $schedule, $dow, $hour ) && ! self::is_paid( $schedule, $dow, $hour );
+	}
+
+	/**
 	 * Legacy sponsorable check.
 	 */
 	public static function is_sponsorable_legacy( array $schedule, int $dow, int $hour ): bool {
@@ -274,7 +281,7 @@ class Xtra_Cpt {
 		$meta     = self::get_meta( (int) $post->ID );
 		$frozen   = $post->ID && Xtra_Db::has_live_sponsorships( (int) $post->ID );
 		$rate_aud = $meta['hourly_monthly_rate'] > 0 ? number_format( $meta['hourly_monthly_rate'] / 100, 2, '.', '' ) : '45.00';
-		$target   = $meta['weekly_hour_target'] > 0 ? (int) $meta['weekly_hour_target'] : 35;
+		$target   = $meta['weekly_hour_target'] > 0 ? (int) $meta['weekly_hour_target'] : '';
 
 		echo '<div class="xtra-metabox">';
 
@@ -307,10 +314,10 @@ class Xtra_Cpt {
 
 		echo '<p><label for="xtra_weekly_hour_target"><strong>' . esc_html__( 'Weekly hour target (fundraising goal)', 'xtra' ) . '</strong></label><br />';
 		printf(
-			'<input type="number" min="1" step="1" id="xtra_weekly_hour_target" name="xtra_weekly_hour_target" value="%s" />',
+			'<input type="number" min="0" step="1" id="xtra_weekly_hour_target" name="xtra_weekly_hour_target" value="%s" />',
 			esc_attr( (string) $target )
 		);
-		echo '<span class="description"> ' . esc_html__( 'Shown in the admin list as sponsored hours / this target. Does not change the public grid.', 'xtra' ) . '</span></p>';
+		echo '<span class="description"> ' . esc_html__( 'Used on the public progress bar and in the admin list as sponsored hours / this target. If unset, the public bar falls back to the number of shown hours.', 'xtra' ) . '</span></p>';
 
 		echo '<fieldset class="xtra-schedule"><legend><strong>' . esc_html__( 'Schedule Matrix (Hours & Days)', 'xtra' ) . '</strong></legend>';
 		if ( $frozen ) {
@@ -417,8 +424,8 @@ class Xtra_Cpt {
 		update_post_meta( $post_id, self::META_RATE, $cents );
 
 		$target = isset( $_POST['xtra_weekly_hour_target'] ) ? (int) wp_unslash( $_POST['xtra_weekly_hour_target'] ) : 0;
-		if ( $target < 1 ) {
-			$target = 1;
+		if ( $target < 0 ) {
+			$target = 0;
 		}
 		update_post_meta( $post_id, self::META_TARGET, $target );
 
@@ -509,8 +516,8 @@ class Xtra_Cpt {
 				break;
 			case 'xtra_progress':
 				$have = Xtra_Db::sponsored_count( $post_id );
-				$want = max( 1, (int) $meta['weekly_hour_target'] );
-				echo esc_html( $have . ' / ' . $want );
+				$want = (int) $meta['weekly_hour_target'];
+				echo esc_html( $have . ' / ' . ( $want > 0 ? (string) $want : '—' ) );
 				break;
 			case 'xtra_shortcode':
 				printf( '<code>[sponsor_position id="%d"]</code>', $post_id );

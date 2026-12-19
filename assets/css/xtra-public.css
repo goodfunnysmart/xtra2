@@ -52,6 +52,23 @@
 	color: #0e4a32;
 }
 
+.xtra-thanks p + p,
+.xtra-thanks ul {
+	margin-top: 0.55rem;
+}
+
+.xtra-thanks-hours {
+	margin: 0.4rem 0 0.2rem 1.1rem;
+	padding: 0;
+	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-size: 0.95rem;
+}
+
+.xtra-thanks a {
+	color: inherit;
+	font-weight: 700;
+}
+
 .xtra-banner-warn {
 	background: #f3e6c8;
 	color: #7a5a1e;

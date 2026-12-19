@@ -104,6 +104,43 @@ final class Xtra_Plugin {
 	}
 
 	/**
+	 * Maximum hours a visitor may lock in one request.
+	 */
+	public static function max_lock_cells(): int {
+		return (int) apply_filters( 'xtra_max_lock_cells', 8 );
+	}
+
+	/**
+	 * Maximum lock attempts per IP in the rate-limit window.
+	 */
+	public static function lock_rate_limit(): int {
+		return (int) apply_filters( 'xtra_lock_rate_limit', 12 );
+	}
+
+	/**
+	 * Rate-limit window for public lock requests, in seconds.
+	 */
+	public static function lock_rate_window(): int {
+		return (int) apply_filters( 'xtra_lock_rate_window', 10 * MINUTE_IN_SECONDS );
+	}
+
+	/**
+	 * Maximum live pending cells one IP may hold at once.
+	 */
+	public static function max_pending_cells_per_ip(): int {
+		return (int) apply_filters( 'xtra_max_pending_cells_per_ip', 8 );
+	}
+
+	/**
+	 * Best-effort visitor IP for public rate limits.
+	 */
+	public static function client_ip(): string {
+		$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) wp_unslash( $_SERVER['REMOTE_ADDR'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$ip = sanitize_text_field( $ip );
+		return $ip !== '' ? $ip : 'unknown';
+	}
+
+	/**
 	 * Pending lock window in minutes.
 	 */
 	public static function pending_minutes(): int {

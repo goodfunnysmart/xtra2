@@ -21,6 +21,22 @@
 		});
 	}
 
+	function track(name, detail) {
+		var payload = detail || {};
+		try {
+			window.dispatchEvent(new CustomEvent(name, { detail: payload }));
+		} catch (e) {
+			// Ignore CustomEvent failures in very old browsers.
+		}
+		if (window.dataLayer && typeof window.dataLayer.push === 'function') {
+			var row = { event: name };
+			Object.keys(payload).forEach(function (key) {
+				row[key] = payload[key];
+			});
+			window.dataLayer.push(row);
+		}
+	}
+
 	ready(function () {
 		var root = document.querySelector('.xtra');
 		var cfg = window.xtraPublic;
@@ -33,11 +49,15 @@
 				configured: root.getAttribute('data-configured') === '1',
 				returnUrl: root.getAttribute('data-return-url') || window.location.href.split('#')[0],
 				termsUrl: root.getAttribute('data-terms-url') || '',
+				dayNames: {},
 				i18n: {
 					hour: 'hour',
 					hours: 'hours',
 					error: 'Something went wrong. Please try again.',
-					notConfigured: 'Payments are not configured yet. You can view and select hours, but checkout is unavailable.'
+					notConfigured: 'Payments are not configured yet. You can view and select hours, but checkout is unavailable.',
+					impactEmpty: 'Each hour you choose funds that same weekly hour, billed once a month.',
+					impactOne: '%s funds that hour every week, billed monthly at %s.',
+					impactMany: 'These hours are funded every week: %s. Monthly total %s.'
 				}
 			};
 		}
@@ -56,12 +76,42 @@
 		var countLabel = root.querySelector('[data-count-label]');
 		var totalEl = root.querySelector('[data-total]');
 		var summaryEl = root.querySelector('[data-checkout-summary]');
+		var impactEl = root.querySelector('[data-impact-note]');
+		var i18n = cfg.i18n || {};
 
 		function selectedList() {
 			return Object.keys(selected).map(function (key) {
 				var parts = key.split('-');
 				return { dow: parseInt(parts[0], 10), hour: parseInt(parts[1], 10) };
 			});
+		}
+
+		function cellLabel(cell) {
+			var days = cfg.dayNames || {};
+			var day = days[cell.dow] || days[String(cell.dow)] || String(cell.dow);
+			return day + ' ' + cell.hour + ':00';
+		}
+
+		function sprintf(template, a, b) {
+			return String(template || '')
+				.replace('%s', a)
+				.replace('%s', b);
+		}
+
+		function updateImpact(list, cents) {
+			if (!impactEl) {
+				return;
+			}
+			if (!list.length) {
+				impactEl.textContent = i18n.impactEmpty || 'Each hour you choose funds that same weekly hour, billed once a month.';
+				return;
+			}
+			var labels = list.map(cellLabel).join(', ');
+			if (list.length === 1) {
+				impactEl.textContent = sprintf(i18n.impactOne, labels, formatAud(cents));
+				return;
+			}
+			impactEl.textContent = sprintf(i18n.impactMany, labels, formatAud(cents));
 		}
 
 		function updateSidebar() {
@@ -72,7 +122,7 @@
 				countEl.textContent = String(n);
 			}
 			if (countLabel) {
-				countLabel.textContent = n === 1 ? cfg.i18n.hour : cfg.i18n.hours;
+				countLabel.textContent = n === 1 ? i18n.hour : i18n.hours;
 			}
 			if (totalEl) {
 				totalEl.textContent = formatAud(cents);
@@ -82,9 +132,53 @@
 			}
 			if (summaryEl) {
 				summaryEl.textContent = n
-					? n + ' ' + (n === 1 ? cfg.i18n.hour : cfg.i18n.hours) + ' · ' + formatAud(cents) + ' / mo'
+					? n + ' ' + (n === 1 ? i18n.hour : i18n.hours) + ' · ' + formatAud(cents) + ' / mo'
 					: '';
 			}
+			updateImpact(list, cents);
+		}
+
+		function rest(path, body) {
+			return fetch(cfg.restUrl + path, {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: {
+					'Content-Type': 'application/json',
+					'X-WP-Nonce': cfg.nonce
+				},
+				body: JSON.stringify(body)
+			}).then(function (res) {
+				return res.json().then(function (data) {
+					if (!res.ok) {
+						var msg = (data && (data.message || (data.data && data.data.message))) || i18n.error;
+						throw new Error(msg);
+					}
+					return data;
+				});
+			});
+		}
+
+		function analyticsDetail(extra) {
+			var list = selectedList();
+			var detail = {
+				position_id: cfg.positionId,
+				hour_count: list.length,
+				hours: list.map(cellLabel),
+				amount_cents: list.length * (cfg.rateCents || 0)
+			};
+			if (extra) {
+				Object.keys(extra).forEach(function (key) {
+					detail[key] = extra[key];
+				});
+			}
+			return detail;
+		}
+
+		track('xtra_grid_view', {
+			position_id: cfg.positionId
+		});
+		if (cfg.completed) {
+			track('xtra_checkout_completed', cfg.completed);
 		}
 
 		root.querySelectorAll('.xtra-cell-btn[data-status="available"]').forEach(function (btn) {
@@ -103,33 +197,14 @@
 				}
 				showError(root, '');
 				updateSidebar();
+				track('xtra_hours_selected', analyticsDetail());
 			});
 		});
-
-		function rest(path, body) {
-			return fetch(cfg.restUrl + path, {
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: {
-					'Content-Type': 'application/json',
-					'X-WP-Nonce': cfg.nonce
-				},
-				body: JSON.stringify(body)
-			}).then(function (res) {
-				return res.json().then(function (data) {
-					if (!res.ok) {
-						var msg = (data && (data.message || (data.data && data.data.message))) || cfg.i18n.error;
-						throw new Error(msg);
-					}
-					return data;
-				});
-			});
-		}
 
 		if (continueBtn) {
 			continueBtn.addEventListener('click', function () {
 				if (!cfg.configured) {
-					showError(selectPanel, cfg.i18n.notConfigured);
+					showError(selectPanel, i18n.notConfigured);
 					return;
 				}
 				var cells = selectedList();
@@ -151,9 +226,12 @@
 							checkoutPanel.hidden = false;
 						}
 						updateSidebar();
+						track('xtra_checkout_started', analyticsDetail({
+							amount_cents: data.amount_cents || analyticsDetail().amount_cents
+						}));
 					})
 					.catch(function (err) {
-						showError(selectPanel, err.message || cfg.i18n.error);
+						showError(selectPanel, err.message || i18n.error);
 						continueBtn.disabled = false;
 					});
 			});
@@ -161,6 +239,7 @@
 
 		if (backBtn) {
 			backBtn.addEventListener('click', function () {
+				var token = lockToken;
 				lockToken = '';
 				if (checkoutPanel) {
 					checkoutPanel.hidden = true;
@@ -169,6 +248,12 @@
 					selectPanel.hidden = false;
 				}
 				updateSidebar();
+				if (!token) {
+					return;
+				}
+				rest('unlock', { token: token }).catch(function () {
+					// Hours still expire on the pending window if unlock fails.
+				});
 			});
 		}
 
@@ -176,12 +261,12 @@
 			form.addEventListener('submit', function (ev) {
 				ev.preventDefault();
 				if (!lockToken) {
-					showError(checkoutPanel, cfg.i18n.error);
+					showError(checkoutPanel, i18n.error);
 					return;
 				}
 				var fd = new FormData(form);
 				if (!fd.get('terms')) {
-					showError(checkoutPanel, cfg.i18n.error);
+					showError(checkoutPanel, i18n.error);
 					return;
 				}
 				var submit = form.querySelector('button[type="submit"]');
@@ -210,10 +295,10 @@
 							window.location.href = data.url;
 							return;
 						}
-						throw new Error(cfg.i18n.error);
+						throw new Error(i18n.error);
 					})
 					.catch(function (err) {
-						showError(checkoutPanel, err.message || cfg.i18n.error);
+						showError(checkoutPanel, err.message || i18n.error);
 						if (submit) {
 							submit.disabled = false;
 						}
